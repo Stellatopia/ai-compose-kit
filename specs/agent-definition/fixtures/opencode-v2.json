@@ -1,0 +1,18 @@
+{
+  "agents": {
+    "ack-reviewer": {
+      "description": "Reviews synthetic examples.",
+      "system": "Report findings without executing tools.",
+      "mode": "subagent",
+      "model": "example-provider/example-model",
+      "steps": 8,
+      "permissions": [
+        {
+          "action": "*",
+          "resource": "*",
+          "effect": "deny"
+        }
+      ]
+    }
+  }
+}

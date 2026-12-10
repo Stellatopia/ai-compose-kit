@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "definition_id": "ack-reviewer",
+  "revision": 1,
+  "name": "Example Reviewer",
+  "harness": {
+    "id": "opencode",
+    "version": "2.5.0"
+  },
+  "native_config": {
+    "description": "Reviews synthetic examples.",
+    "system": "Report findings without executing tools.",
+    "mode": "subagent",
+    "model": "example-provider/example-model",
+    "steps": 8,
+    "permissions": [
+      {
+        "action": "*",
+        "resource": "*",
+        "effect": "deny"
+      }
+    ]
+  }
+}
