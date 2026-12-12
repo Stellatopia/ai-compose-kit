@@ -1,0 +1,109 @@
+name: AI-F16 feasibility
+
+on:
+  push:
+    branches: [design/agent-definition]
+    paths:
+      - .github/workflows/ai-f16-feasibility.yml
+      - specs/agent-definition/probes/**
+      - specs/agent-definition/fixtures/**
+      - tests/**
+
+permissions:
+  contents: read
+
+jobs:
+  postgres:
+    name: PostgreSQL primitives and test candidate collection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: ack-fixture-admin-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86
+        with:
+          version: "0.10.0"
+          python-version: "3.12"
+          enable-cache: false
+      - name: Resolve candidate dependencies in disposable environment
+        run: |
+          set -euo pipefail
+          uv venv --python 3.12 "$RUNNER_TEMP/ack-venv"
+          uv pip install --python "$RUNNER_TEMP/ack-venv/bin/python" 'psycopg[binary]==3.3.10' 'pytest==9.2.0' 'ruff==0.17.6'
+          "$RUNNER_TEMP/ack-venv/bin/python" --version
+          uv pip freeze --python "$RUNNER_TEMP/ack-venv/bin/python"
+      - name: Collect candidate tests and verify independent fixture
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/ack-venv/bin/python" -m pytest --collect-only -q tests
+          "$RUNNER_TEMP/ack-venv/bin/python" -m pytest -q tests/test_definition_contract.py::test_fixture_oracle
+      - name: Provision only disposable service database
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          test -n "$PG_CONTAINER"
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE ack_test_mig LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'ack-fixture-mig';
+          CREATE ROLE ack_test_run LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'ack-fixture-run';
+          CREATE DATABASE ack_test_db OWNER ack_test_mig;
+          REVOKE ALL ON DATABASE ack_test_db FROM PUBLIC;
+          GRANT CONNECT ON DATABASE ack_test_db TO ack_test_run;
+          SQL
+      - name: Actual PostgreSQL feasibility
+        env:
+          AICOMPOSEKIT_TEST_DISPOSABLE: "1"
+          AICOMPOSEKIT_TEST_DATABASE_URL: postgresql://ack_test_run:ack-fixture-run@127.0.0.1:5432/ack_test_db
+          AICOMPOSEKIT_TEST_MIGRATION_URL: postgresql://ack_test_mig:ack-fixture-mig@127.0.0.1:5432/ack_test_db
+        run: |
+          "$RUNNER_TEMP/ack-venv/bin/python" specs/agent-definition/probes/postgresql_revision.py
+
+  native:
+    name: Pinned OpenCode decoder feasibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Acquire exact upstream schema and minimal dependencies
+        run: |
+          set -euo pipefail
+          upstream=e6b216fd824d02493c7696e0dd012ddead3e6135
+          checkout="$RUNNER_TEMP/ack-upstream"
+          staging="$RUNNER_TEMP/ack-schema"
+          mkdir -p "$checkout" "$staging/test"
+          git -C "$checkout" init -q
+          git -C "$checkout" remote add origin https://github.com/anomalyco/opencode.git
+          git -C "$checkout" -c protocol.version=2 fetch --depth=1 --filter=blob:none origin "$upstream"
+          test "$(git -C "$checkout" rev-parse FETCH_HEAD)" = "$upstream"
+          git -C "$checkout" archive "$upstream" packages/schema/src | tar -x -C "$staging" --strip-components=2
+          printf '%s\n' '{"name":"ack-f16-probe","version":"0.0.0","private":true,"type":"module"}' > "$staging/package.json"
+          npm --prefix "$staging" install --ignore-scripts --no-audit --no-fund --save-exact @oven/bun-linux-x64@1.4.4 effect@4.1.0 @standard-schema/spec@1.1.0
+          npm --prefix "$staging" ls --all
+          sha256sum "$staging/package-lock.json"
+          cp specs/agent-definition/probes/opencode-v2-decode.ts "$staging/test/ack-f16-native-probe.ts"
+          cp specs/agent-definition/fixtures/opencode-v2.json "$staging/fixture.json"
+          "$staging/node_modules/@oven/bun-linux-x64/bin/bun" --version | grep -x '1.4.4'
+      - name: Execute decoder without network or credentials
+        run: |
+          set -euo pipefail
+          staging="$RUNNER_TEMP/ack-schema"
+          home="$RUNNER_TEMP/ack-native-home"
+          mkdir -p "$home"
+          sudo unshare --net -- setpriv --reuid "$(id -u)" --regid "$(id -g)" --clear-groups \
+            env -i PATH=/usr/bin:/bin HOME="$home" XDG_CONFIG_HOME="$home/config" XDG_CACHE_HOME="$home/cache" XDG_DATA_HOME="$home/data" CI=1 \
+            "$staging/node_modules/@oven/bun-linux-x64/bin/bun" run --no-install "$staging/test/ack-f16-native-probe.ts" "$staging/fixture.json"
