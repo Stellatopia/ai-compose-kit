@@ -49,16 +49,38 @@ for (const mode of ["primary", "subagent", "all"]) {
   check({ agents: { [id]: { ...required, mode } } }, { ...oracle, mode })
 }
 
+const orderedRules = [
+  { action: "*", resource: "*", effect: "deny" },
+  { action: "read", resource: "*", effect: "allow" },
+  { action: "shell", resource: "*", effect: "ask" },
+  { action: "read", resource: "*", effect: "deny" },
+]
+check({ agents: { [id]: { ...native, permissions: orderedRules, disabled: true, hidden: false, color: "#12Ab34" } } }, {
+  ...expected, permissions: orderedRules, disabled: true, hidden: false, color: "#12Ab34",
+})
+check({ agents: { [id]: { ...native, permissions: [], disabled: false, hidden: true } } }, {
+  ...expected, permissions: [], disabled: false, hidden: true,
+})
+const explicitModel = { providerID: "example-provider", model: "org/model", variant: "low" }
+check({ agents: { [id]: { ...native, model: explicitModel } } }, { ...expected, model: explicitModel })
+
 const invalid = [
   ["mode", { mode: "invalid-mode" }],
   ["system", { system: 123 }],
   ["description", { description: false }],
   ["steps", { steps: 0 }],
   ["model", { model: "missing-provider" }],
+  ["disabled", { disabled: "true" }],
+  ["hidden", { hidden: 1 }],
+  ["permission structure", { permissions: {} }],
   ["permission effect", { permissions: [{ action: "*", resource: "*", effect: "invalid-effect" }] }],
 ] as const
 for (const [label, patch] of invalid) {
   assert.throws(() => decode({ agents: { [id]: { ...native, ...patch } } }), "Invalid " + label + " accepted")
 }
-console.log("PASS: 5 positive decoded-value cases; 6 malformed-field negative controls")
+// Upstream intentionally drops invalid color rather than rejecting the entire agent.
+const invalidColor = { agents: { [id]: { ...native, color: "not-a-color" } } }
+check(invalidColor, expected)
+assert.notDeepEqual(JSON.parse(JSON.stringify(decode(invalidColor).agents?.[id])), { ...expected, color: "not-a-color" })
+console.log("PASS: 8 positive decoded-value cases; 9 malformed-field negative controls; 1 invalid-color non-equivalence control")
 // Decoder compatibility only: no CLI discovery, merging, execution, provider or permission enforcement.
