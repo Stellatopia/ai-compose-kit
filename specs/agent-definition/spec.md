@@ -1,10 +1,10 @@
 # Agent definition and configuration
 
-Status: proposed living specification; not an implementation authorization. Requirement: [AI-F16](https://github.com/Stellatopia/ai-compose-kit/issues/3). Architecture: [Agent definition](../../docs/technical/architecture/agent-definition.md). Verification: [test design](test-design.md).
+Status: proposed living specification; domain direction confirmed by [Owner decision D01](https://github.com/Stellatopia/ai-compose-kit/issues/3#issuecomment-7657336154); not an implementation authorization. Requirement: [AI-F16](https://github.com/Stellatopia/ai-compose-kit/issues/3). Architecture: [Agent definition](../../docs/technical/architecture/agent-definition.md). Verification: [test design](test-design.md).
 
 ## Scope and public contract
 
-Provide local create/import, validate, list, export and immutable revision management for one OpenCode V2.5.0 profile. Local CLI and reusable Python library share the same behavior. No runtime execution, credential management, tool configuration, remote registry, service, UI, or persistent application Instance.
+Provide local create/import, validate, list, export and immutable revision management for one candidate OpenCode V2.5.0 Native Profile per revision. The Definition has a harness-independent domain identity; the profile contains harness-specific configuration. For this slice the envelope and profile are represented together in one bundle. No independent capability registry, multi-profile management, reference resolution or cross-harness conversion is provided. Local CLI and reusable Python library share the same behavior. No runtime execution, credential management, tool configuration, remote registry, service, UI, or persistent application Instance.
 
 ### F16-01 — Definition envelope
 
@@ -13,8 +13,8 @@ Strict UTF-8 JSON, one object, no BOM, duplicate keys, nonfinite numbers or unkn
 - definition_id: ASCII matching ^ack-[a-z][a-z0-9-]{0,58}$, used unchanged as the OpenCode agent key. The prefix distinguishes exported custom profiles from built-ins.
 - revision: integer 1 through 2147483647 (not boolean); chosen explicitly by caller; gaps permitted, no implicit latest selection or overwrite.
 - name: non-blank display string, 1–128 Unicode code points.
-- harness: object exactly { "id": "opencode", "version": "2.5.0" }.
-- native_config: a single native agent object as described below.
+- harness: Native Profile discriminator, object exactly { "id": "opencode", "version": "2.5.0" }.
+- native_config: the Native Profile payload, a single native agent object as described below.
 
 Strings must be valid Unicode scalar sequences; reject invalid surrogates, NUL and empty/whitespace-only required text. No Unicode normalization, interpolation or fetching external resources. Canonical serialization is UTF-8 JSON with sorted object keys, compact separators, unescaped Unicode and one trailing LF; array order and string content preserved. Re-check the 256 KiB bound on canonical representation. Version identity is scoped to a store, not global or cryptographically signed. Same validated canonical bytes under the same ID and revision mean the same configuration.
 
@@ -46,7 +46,7 @@ Successful validate/import emits JSON status (validated/created/unchanged); list
 
 ### F16-06 — Definition/Instance boundary and reproducibility
 
-A reference identifies one immutable revision within its store/bundle namespace; it does not identify a human, tenant, agent process or grant permission. Application-specific identity, overrides, secrets, resource scopes, sessions and runtime policy are outside the definition. Caller uses explicit revision and can choose another revision without changing the old one. No effective environment, model responses, tools or execution result reproducibility claims. For same supported input, export is deterministic and preserves all supported values across reopen/import.
+A reference identifies one immutable revision within its store/bundle namespace; it does not identify a human, tenant, agent process or grant permission. Application-specific identity, overrides, secrets, resource scopes, sessions and runtime policy are outside the definition. Caller uses explicit revision and can choose another revision without changing the old one. The harness discriminator is revision-specific, not part of definition identity. This slice does not support switching to an additional harness. Future independently versioned capability references must use explicit versions or retained resolved configuration snapshots; mutable latest is not a reproducible reference. No effective environment, model responses, tools or execution result reproducibility claims. For same supported input, export is deterministic and preserves all supported values across reopen/import.
 
 ## Acceptance
 
