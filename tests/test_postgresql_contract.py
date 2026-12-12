@@ -85,6 +85,9 @@ def database():
         store.get_bundle("ack-missing", 1)
     assert raised.value.code == "STORAGE_ERROR"
 
+    with pg.connect(migration, connect_timeout=5) as conn:
+        assert conn.execute("SELECT to_regnamespace(%s)", (SCHEMA,)).fetchone()[0] is None
+
     result = command("ai_compose_kit.migrate", migration=migration)
     assert result.returncode == 0, "Explicit test migration failed"
     with pg.connect(migration, connect_timeout=5) as conn:
@@ -142,7 +145,9 @@ def test_concurrent_identical_and_conflicting_imports(database):
     left = bundle("ack-race-different", name="Left")
     right = bundle("ack-race-different", name="Right")
     assert race(left, right) == ["REVISION_CONFLICT", "created"]
-    assert store.get_bundle("ack-race-different", 1) in (left, right)
+    winner = store.get_bundle("ack-race-different", 1)
+    assert winner in (left, right)
+    assert store.import_bundle(winner) == "unchanged"
 
 
 def test_lock_timeout_and_safe_retry(database):
@@ -185,6 +190,10 @@ def test_pagination_and_runtime_permissions(database):
         with pytest.raises(error) as raised:
             store.list_revisions(limit=limit)
         assert raised.value.code == "INVALID_INPUT"
+    for cursor in (("ack-page-a", 0), ("invalid", 1), ("ack-page-a", True)):
+        with pytest.raises(error) as raised:
+            store.list_revisions(after=cursor)
+        assert raised.value.code == "INVALID_INPUT"
     for statement in (
         "UPDATE " + TABLE + " SET revision=revision",
         "DELETE FROM " + TABLE,
@@ -216,6 +225,13 @@ def test_cli_native_storage_roundtrip(database, tmp_path):
     assert result.returncode == 0 and result.stdout == expected and result.stderr == b""
     result = command("ai_compose_kit", "export-native", "--id", "ack-cli", "--revision", "1", db=runtime)
     assert result.returncode == 0 and result.stdout == native_bytes and result.stderr == b""
+    path.write_bytes(expected)
+    result = command("ai_compose_kit", "import-bundle", str(path), db=runtime)
+    assert result.returncode == 0 and json.loads(result.stdout) == {"status": "unchanged"}
+    result = command("ai_compose_kit", "list", "--limit", "1", db=runtime)
+    assert result.returncode == 0 and json.loads(result.stdout) == store.list_revisions(limit=1)
+    result = command("ai_compose_kit", "export-bundle", "--id", "ack-cli", "--revision", "2", db=runtime)
+    assert result.returncode == 3 and result.stdout == b"" and json.loads(result.stderr) == {"error": "NOT_FOUND"}
 
 
 def test_invalid_stored_identity_and_ledger(database):
