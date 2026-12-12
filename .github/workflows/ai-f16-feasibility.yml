@@ -8,6 +8,8 @@ on:
       - specs/agent-definition/probes/**
       - specs/agent-definition/fixtures/**
       - tests/**
+      - pyproject.toml
+      - uv.lock
 
 permissions:
   contents: read
@@ -39,10 +41,22 @@ jobs:
       - name: Resolve candidate dependencies in disposable environment
         run: |
           set -euo pipefail
-          uv venv --python 3.12 "$RUNNER_TEMP/ack-venv"
-          uv pip install --python "$RUNNER_TEMP/ack-venv/bin/python" 'psycopg[binary]==3.3.10' 'pytest==9.2.0' 'ruff==0.17.6'
+          export UV_PROJECT_ENVIRONMENT="$RUNNER_TEMP/ack-venv"
+          if test -f uv.lock; then
+            uv lock --check
+          else
+            uv lock
+            python3 -c 'import base64,pathlib; print("ACK_LOCK_B64="+base64.b64encode(pathlib.Path("uv.lock").read_bytes()).decode())'
+          fi
+          uv sync --frozen --python 3.12
           "$RUNNER_TEMP/ack-venv/bin/python" --version
           uv pip freeze --python "$RUNNER_TEMP/ack-venv/bin/python"
+          "$RUNNER_TEMP/ack-venv/bin/python" - <<'PY'
+          from importlib.metadata import distribution
+          for name in ("psycopg", "psycopg-binary", "pytest", "ruff"):
+              item = distribution(name)
+              print("DEPENDENCY", name, item.version, item.metadata.get("License-Expression") or item.metadata.get("License") or item.metadata.get_all("Classifier"))
+          PY
       - name: Collect candidate tests and verify independent fixture
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
