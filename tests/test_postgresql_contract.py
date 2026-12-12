@@ -99,6 +99,8 @@ def database(tmp_path_factory):
     with pytest.raises(error) as raised:
         migration_api.apply(migration, migrations_dir=broken)
     assert raised.value.code == "STORAGE_ERROR"
+    # Verify the SQL actually reached the engine; early validation failure is not rollback evidence.
+    assert isinstance(raised.value.__cause__, pg.errors.DivisionByZero)
     with pg.connect(migration, connect_timeout=5) as conn:
         assert conn.execute("SELECT to_regnamespace(%s)", (SCHEMA,)).fetchone()[0] is None
         assert conn.execute("SELECT to_regclass(%s)", (LEDGER,)).fetchone()[0] is None
@@ -248,9 +250,11 @@ def test_pagination_and_runtime_permissions(database):
         "CREATE TABLE ai_compose_kit.must_not_create (x integer)",
         "ALTER TABLE " + TABLE + " ADD COLUMN must_not_add integer",
     ):
-        with pytest.raises(pg.errors.InsufficientPrivilege):
-            with pg.connect(runtime, connect_timeout=5) as conn:
-                conn.execute(statement)
+        with pg.connect(runtime, connect_timeout=5) as conn:
+            # Roll back even unexpected permission success; do not destroy other fixtures.
+            with pytest.raises(pg.errors.InsufficientPrivilege):
+                with conn.transaction(force_rollback=True):
+                    conn.execute(statement)
     assert store.get_bundle("ack-page-a", 2) == bundle("ack-page-a", 2)
 
 
