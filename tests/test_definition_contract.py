@@ -194,7 +194,7 @@ def test_cli_invalid_input_and_usage(tmp_path):
     path.write_bytes(variant("api_key", secret))
     for args, code in [
         (("validate", str(path)), "INVALID_INPUT"),
-        (("validate", "--" + secret), "IO_ERROR"),
+        (("validate", str(tmp_path / ("missing-" + secret))), "IO_ERROR"),
         (("unknown-" + secret,), "USAGE"),
     ]:
         result = cli(*args)
