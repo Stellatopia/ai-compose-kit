@@ -47,7 +47,7 @@ def command(*args, db=None, migration=None):
 
 
 @pytest.fixture(scope="module")
-def database():
+def database(tmp_path_factory):
     # The operator provisions the disposable database and distinct test-only roles.
     # Never create/drop databases or roles, reuse a product DSN, or accept implicit defaults.
     assert required_env("AICOMPOSEKIT_TEST_DISPOSABLE") == "1"
@@ -88,6 +88,22 @@ def database():
     with pg.connect(migration, connect_timeout=5) as conn:
         assert conn.execute("SELECT to_regnamespace(%s)", (SCHEMA,)).fetchone()[0] is None
 
+    # Test actual transactional DDL failure before the successful fresh migration.
+    migration_api = importlib.import_module("ai_compose_kit.migrate")
+    broken = tmp_path_factory.mktemp("broken-migration")
+    (broken / "0001_failure.sql").write_text(
+        "CREATE TABLE ai_compose_kit.rollback_probe (id integer);\n"
+        "SELECT 1 / 0;\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(error) as raised:
+        migration_api.apply(migration, migrations_dir=broken)
+    assert raised.value.code == "STORAGE_ERROR"
+    with pg.connect(migration, connect_timeout=5) as conn:
+        assert conn.execute("SELECT to_regnamespace(%s)", (SCHEMA,)).fetchone()[0] is None
+        assert conn.execute("SELECT to_regclass(%s)", (LEDGER,)).fetchone()[0] is None
+        assert conn.execute("SELECT to_regclass(%s)", (SCHEMA + ".rollback_probe",)).fetchone()[0] is None
+
     result = command("ai_compose_kit.migrate", migration=migration)
     assert result.returncode == 0, "Explicit test migration failed"
     with pg.connect(migration, connect_timeout=5) as conn:
@@ -102,6 +118,13 @@ def database():
     with pg.connect(migration, connect_timeout=5) as conn:
         assert conn.execute("SELECT version, checksum FROM " + LEDGER).fetchall() == history
     assert store.list_revisions() == []
+    # Fresh-store native roundtrip against a fixed independent canonical oracle.
+    definition = importlib.import_module("ai_compose_kit.definition")
+    assert store.import_bundle(
+        definition.import_native(NATIVE, name="Example Reviewer", revision=1)
+    ) == "created"
+    assert store.get_bundle("ack-reviewer", 1) == GOLDEN
+    assert definition.export_native(GOLDEN) == encode(json.loads(NATIVE))
     return pg, runtime, migration, store, error
 
 
@@ -163,6 +186,29 @@ def test_lock_timeout_and_safe_retry(database):
     # The fixture committed the first row. Exact retry must reconcile, not overwrite.
     assert store.import_bundle(data) == "unchanged"
     assert store.get_bundle("ack-locked", 1) == data
+
+
+def test_commit_ack_failure_after_real_commit(database, monkeypatch):
+    pg, _, _, store, error = database
+    data = bundle("ack-commit-unknown")
+    commit = pg.Connection.commit
+    committed = []
+
+    def lose_ack(conn):
+        commit(conn)
+        committed.append(True)
+        raise pg.OperationalError("synthetic commit acknowledgement failure")
+
+    # Inject only the acknowledgement failure after a real commit; no simulated DB.
+    with monkeypatch.context() as patch:
+        patch.setattr(pg.Connection, "commit", lose_ack)
+        with pytest.raises(error) as raised:
+            store.import_bundle(data)
+        assert raised.value.code == "STORAGE_ERROR"
+        assert "synthetic commit acknowledgement failure" not in str(raised.value)
+    assert committed == [True]
+    assert store.get_bundle("ack-commit-unknown", 1) == data
+    assert store.import_bundle(data) == "unchanged"
 
 
 def test_pagination_and_runtime_permissions(database):
