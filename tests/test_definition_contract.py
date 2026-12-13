@@ -503,3 +503,20 @@ def test_cli_validation_ignores_database_environment():
     assert result.returncode == 0
     assert json.loads(result.stdout) == {"status": "validated"}
     assert result.stderr == b""
+
+
+@pytest.mark.parametrize("args", [
+    ("list", "--limit", "9" * 5000),
+    ("list", "--after-id", "ack-reviewer", "--after-revision", "9" * 5000),
+    ("import-native", "--name", "Example Reviewer", "--revision", "9" * 5000,
+     str(FIXTURES / "opencode-v2.json")),
+    ("export-bundle", "--id", "ack-reviewer", "--revision", "9" * 5000),
+    ("export-native", "--id", "ack-reviewer", "--revision", "-" + "9" * 5000),
+])
+def test_cli_overlong_integer_conversion_is_sanitized(args, monkeypatch):
+    # F16-CP6-R01: exercise the actual process parser with Python's default digit limit.
+    monkeypatch.setenv("PYTHONINTMAXSTRDIGITS", "4300")
+    result = cli(*args)
+    assert result.returncode == 2
+    assert result.stdout == b""
+    assert result.stderr == b'{"error":"USAGE"}\n'
