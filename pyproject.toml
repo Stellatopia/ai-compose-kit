@@ -1,0 +1,26 @@
+[project]
+name = "ai-compose-kit"
+version = "0.1.0.dev0"
+description = "Independent AI engineering toolkit"
+requires-python = ">=3.12"
+dependencies = [
+    "psycopg[binary]==3.3.10",
+]
+
+[dependency-groups]
+dev = [
+    "pytest==9.2.0",
+    "ruff==0.17.6",
+]
+
+[tool.uv]
+# Test preparation only. Package build/installation will be verified with the product.
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
