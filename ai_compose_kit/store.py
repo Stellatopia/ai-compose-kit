@@ -14,7 +14,7 @@ from ai_compose_kit.definition import (
     validate_revision,
 )
 from ai_compose_kit.errors import DefinitionError
-from ai_compose_kit.migrate import begin_bounded_transaction, expected_history, open_connection
+from ai_compose_kit.migrate import begin_bounded_transaction, expected_history, managed_connection
 
 MIN_LIST_LIMIT = 1
 MAX_LIST_LIMIT = 100
@@ -59,7 +59,7 @@ class RevisionStore:
         assert isinstance(revision, int)
 
         try:
-            with open_connection(self._conninfo) as conn:
+            with managed_connection(self._conninfo) as conn:
                 begin_bounded_transaction(conn)
                 _verify_schema_ready(conn)
                 inserted = conn.execute(
@@ -97,7 +97,7 @@ class RevisionStore:
         validated_revision = validate_revision(revision)
 
         try:
-            with open_connection(self._conninfo) as conn:
+            with managed_connection(self._conninfo) as conn:
                 begin_bounded_transaction(conn)
                 _verify_schema_ready(conn)
                 row = conn.execute(
@@ -131,7 +131,7 @@ class RevisionStore:
             validated_after = (validate_definition_id(after[0]), validate_revision(after[1]))
 
         try:
-            with open_connection(self._conninfo) as conn:
+            with managed_connection(self._conninfo) as conn:
                 begin_bounded_transaction(conn)
                 _verify_schema_ready(conn)
                 if validated_after is None:

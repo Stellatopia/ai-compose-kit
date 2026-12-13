@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import hashlib
 import json
 import os
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 import psycopg
@@ -63,6 +65,22 @@ def open_connection(conninfo: str) -> psycopg.Connection:
         raise DefinitionError("STORAGE_ERROR", "Database connection failed") from exc
 
 
+@contextlib.contextmanager
+def managed_connection(conninfo: str) -> Iterator[psycopg.Connection]:
+    """Own connection lifecycle without psycopg.__exit__'s implicit extra commit."""
+    conn = open_connection(conninfo)
+    try:
+        yield conn
+    except BaseException:
+        if not conn.closed:
+            with contextlib.suppress(psycopg.Error):
+                conn.rollback()
+        raise
+    finally:
+        if not conn.closed:
+            conn.close()
+
+
 def begin_bounded_transaction(conn: psycopg.Connection) -> None:
     conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
     conn.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
@@ -76,7 +94,7 @@ def apply(conninfo: str, migrations_dir: Path | None = None) -> list[str]:
     completed: list[str] = []
 
     try:
-        with open_connection(conninfo) as conn:
+        with managed_connection(conninfo) as conn:
             begin_bounded_transaction(conn)
             schema_exists = conn.execute(
                 "SELECT to_regnamespace(%s) IS NOT NULL", (SCHEMA,)
