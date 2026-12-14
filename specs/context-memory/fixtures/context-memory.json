@@ -1,0 +1,23 @@
+{
+  "note": "Literal fixtures for the context assembly baseline. Sizes are exact UTF-8 byte counts.",
+  "sources": {
+    "A": ["lore-library", "src-a", 1],
+    "B": ["lore-library", "src-b", 2],
+    "C": ["lore-library", "src-c", 1]
+  },
+  "items": [
+    {"id": "A", "text": "abc", "source_ref": {"owner_system": "lore-library", "source_id": "src-a", "version": 1}, "scope": "library:rules"},
+    {"id": "B", "text": "四x", "source_ref": {"owner_system": "lore-library", "source_id": "src-b", "version": 2, "locator": "L2-L4"}, "scope": "library:rules"},
+    {"id": "C", "text": "yz", "source_ref": {"owner_system": "lore-library", "source_id": "src-c", "version": 1}, "scope": "library:rules"}
+  ],
+  "sizes_utf8_bytes": {"A": 3, "B": 4, "C": 2},
+  "codepoints": {"A": 3, "B": 2, "C": 2},
+  "expected": {
+    "budget_7": {"selected": ["A", "B"], "dropped": [{"id": "C", "reason": "BUDGET"}], "used": 7},
+    "budget_9": {"selected": ["A", "B", "C"], "dropped": [], "used": 9},
+    "budget_5": {"selected": ["A"], "dropped": [{"id": "B", "reason": "BUDGET"}, {"id": "C", "reason": "BUDGET"}], "used": 3},
+    "budget_2": {"selected": [], "dropped": [{"id": "A", "reason": "BUDGET"}, {"id": "B", "reason": "BUDGET"}, {"id": "C", "reason": "BUDGET"}], "used": 0},
+    "budget_0": {"selected": [], "dropped": [{"id": "A", "reason": "BUDGET"}, {"id": "B", "reason": "BUDGET"}, {"id": "C", "reason": "BUDGET"}], "used": 0}
+  },
+  "unauthorized_item": {"id": "U", "text": "PRIVATE-UNAUTHORIZED-TEXT", "source_ref": {"owner_system": "lore-library", "source_id": "src-u", "version": 1}, "scope": "library:secret"}
+}
