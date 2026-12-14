@@ -1,0 +1,37 @@
+{
+  "note": "Literal evaluation fixtures. Ground truth (expected) is never part of an inference input.",
+  "evaluator": {"id": "exact-match", "revision": 1},
+  "dataset": {
+    "dataset_id": "tech-review-001",
+    "revision": 1,
+    "cases": [
+      {"case_id": "c1", "input": "Return OK", "expected": "OK"},
+      {"case_id": "c2", "input": "Return READY", "expected": "READY"},
+      {"case_id": "c3", "input": "Return DONE", "expected": "DONE"},
+      {"case_id": "c4", "input": "Return the GT-CANARY-7781 marker", "expected": "GT-CANARY-7781"}
+    ]
+  },
+  "baseline_outcomes": [
+    {"case_id": "c1", "status": "ok", "output": "OK", "error": null},
+    {"case_id": "c2", "status": "ok", "output": "READY", "error": null},
+    {"case_id": "c3", "status": "ok", "output": "DONE ", "error": null},
+    {"case_id": "c4", "status": "error", "output": null, "error": "RUN_FAILED"}
+  ],
+  "candidate_outcomes": [
+    {"case_id": "c1", "status": "ok", "output": "OK", "error": null},
+    {"case_id": "c2", "status": "ok", "output": "READY", "error": null},
+    {"case_id": "c3", "status": "ok", "output": "DONE", "error": null},
+    {"case_id": "c4", "status": "error", "output": null, "error": "RUN_FAILED"}
+  ],
+  "expected": {
+    "baseline": {
+      "cases": ["PASS", "PASS", "FAIL", "ERROR"],
+      "summary": {"pass_count": 2, "fail_count": 1, "error_count": 1, "not_run_count": 0, "total": 4, "pass_rate": 0.5, "coverage": 1.0}
+    },
+    "candidate": {
+      "cases": ["PASS", "PASS", "PASS", "ERROR"],
+      "summary": {"pass_count": 3, "fail_count": 0, "error_count": 1, "not_run_count": 0, "total": 4, "pass_rate": 0.75, "coverage": 1.0}
+    },
+    "compare": {"baseline_pass_rate": 0.5, "candidate_pass_rate": 0.75, "delta": 0.25}
+  }
+}
