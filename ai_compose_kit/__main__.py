@@ -11,6 +11,7 @@ from typing import NoReturn
 
 from ai_compose_kit.definition import MAX_DOCUMENT_BYTES, export_native, import_native, validate_bundle
 from ai_compose_kit.errors import EXIT_CODES, DefinitionError
+from ai_compose_kit.persona import apply_persona, render_persona
 from ai_compose_kit.store import MAX_LIST_LIMIT, RevisionStore
 
 
@@ -75,6 +76,20 @@ def _build_parser() -> _SanitizedArgumentParser:
         "--revision", required=True, type=_parse_int_arg, help="Explicit positive integer revision"
     )
 
+    p_render_persona = sub.add_parser(
+        "render-persona", help="Render a Persona authoring document to system text", allow_abbrev=False
+    )
+    p_render_persona.add_argument("file", help="Path to Persona authoring JSON file")
+
+    p_apply_persona = sub.add_parser(
+        "apply-persona", help="Apply a Persona to a bundle file as a new explicit revision", allow_abbrev=False
+    )
+    p_apply_persona.add_argument("--bundle", required=True, help="Path to canonical bundle JSON file")
+    p_apply_persona.add_argument(
+        "--revision", required=True, type=_parse_int_arg, help="Explicit positive integer revision"
+    )
+    p_apply_persona.add_argument("file", help="Path to Persona authoring JSON file")
+
     return parser
 
 
@@ -114,6 +129,15 @@ def _run(argv: list[str]) -> int:
     if ns.command == "validate":
         validate_bundle(_read_file(ns.file))
         _write_json_stdout({"status": "validated"})
+        return 0
+
+    if ns.command == "render-persona":
+        _write_bytes_stdout(render_persona(_read_file(ns.file)))
+        return 0
+
+    if ns.command == "apply-persona":
+        rendered = apply_persona(_read_file(ns.bundle), _read_file(ns.file), revision=ns.revision)
+        _write_bytes_stdout(rendered)
         return 0
 
     if ns.command == "list":

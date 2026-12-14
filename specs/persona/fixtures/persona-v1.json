@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "role": "Reviewer",
+  "objectives": [
+    "Check evidence",
+    "Keep {{x}} literal"
+  ],
+  "interaction_guidance": [
+    "State uncertainty"
+  ]
+}
