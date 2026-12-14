@@ -2,7 +2,7 @@
   "note": "Literal trace fixtures. Known zero differs from unknown (null); unknown cost is null.",
   "scope": ["app", "owner-x"],
   "run_id": "R",
-  "digest": "3b1f" * 16,
+  "digest": "3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f",
   "root": {"schema_version": 1, "event_id": "R-root", "run_id": "R", "kind": "run", "parent_id": null, "definition_digest": "3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f", "elapsed_ms": 200, "status": "ok", "error": null, "usage": null, "cost": null},
   "model": {"schema_version": 1, "event_id": "M", "run_id": "R", "kind": "model", "parent_id": "R-root", "definition_digest": "3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f", "elapsed_ms": 180, "status": "ok", "error": null, "usage": {"input_tokens": 0, "output_tokens": null, "source": "native"}, "cost": null},
   "tool": {"schema_version": 1, "event_id": "T", "run_id": "R", "kind": "tool", "parent_id": "R-root", "definition_digest": "3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f3b1f", "elapsed_ms": 5, "status": "failed", "error": "TOOL_DENIED", "usage": null, "cost": null},
