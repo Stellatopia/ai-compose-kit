@@ -4,7 +4,7 @@ Status: candidate protected test baseline for [the specification](spec.md). Not 
 
 ## Lanes
 
-- **Component lane** (`tests/test_runtime_contract.py`): pure, deterministic, no process. A scripted `execute` seam stands in for the contained native driver to exercise preflight, reconciliation and result shaping. It proves contract behaviour only and is never evidence of isolation or of native behaviour.
+- **Component lane** (`tests/test_runtime_contract.py`): pure, deterministic, no process except the CLI cases. A scripted driver stands in for the contained native driver through the module-private `_run_with_driver` seam; the authority is built by the module-private `_trusted_authority` factory. Observations are the normalized admission/terminal form (`admitted_session_id`, `event_session_ids`, `terminal`, `exit_code`, `output`, `streamed_bytes`, `cleanup`, `usage`, `failure`) — no case labels an invented native event; the exact native schema comes from actual capture. It proves contract behaviour only and is never evidence of isolation or of native behaviour.
 - **Native lane** (not yet formed): the real pinned OpenCode V2.5.0 inside verified containment with a deterministic loopback synthetic provider. Real native checks are never replaced by the fake process. Blocked until the pinned executable is available; see status below.
 
 ## Fixture and oracle provenance
@@ -23,8 +23,11 @@ Status: candidate protected test baseline for [the specification](spec.md). Not 
 | `timeout_s` `True`, `0`, `121`, `10.0` | `rejected`/`INVALID_INPUT`, zero spawns |
 | prompt 65537 bytes, blank | `rejected`/`INVALID_INPUT`, zero spawns |
 | `request_id` blank, 129 bytes | `rejected`/`INVALID_INPUT`, zero spawns |
-| unknown key, `schema_version` `2` or `True`, object model | `rejected`/`INVALID_INPUT`, zero spawns |
-| `hard_token_limit` | `rejected`/`UNSUPPORTED_POLICY`, zero spawns |
+| unknown key, `schema_version` `2` or `True`, object model, lone surrogate in prompt or `request_id` | `rejected`/`INVALID_INPUT`, zero spawns |
+| a key naming endpoint, executable, config, env, credentials, binding or driver | `rejected`/`INVALID_INPUT`, zero spawns |
+| prompt of exactly 65536 UTF-8 bytes (multibyte and ASCII) | admitted: exactly one spawn |
+| multibyte prompt one byte over 65536 | `rejected`/`INVALID_INPUT`, zero spawns |
+| `hard_token_limit`, `hard_cost_limit` — integer or null | `rejected`/`UNSUPPORTED_POLICY`, zero spawns (refused by presence) |
 | `model` omitted | `rejected`/`INVALID_INPUT`, zero spawns (no implicit selection) |
 | bundle bytes | unchanged after the call |
 
@@ -32,38 +35,55 @@ Status: candidate protected test baseline for [the specification](spec.md). Not 
 
 | Case | Oracle |
 | --- | --- |
-| authority `None` | `rejected`/`UNAUTHORIZED`, zero spawns |
+| authority `None`, or a bare mapping claiming to be one | `rejected`/`UNAUTHORIZED`, zero spawns |
+| request model a variant of the bundle model, authority model the base form | `rejected`/`UNAUTHORIZED` (three exact tuple match) |
 | request model differs from bundle | `rejected`/`UNAUTHORIZED` |
 | authority model differs from bundle | `rejected`/`UNAUTHORIZED` |
 | profile `disabled` | `rejected`/`UNAUTHORIZED` |
 | profile `subagent`-only | `rejected`/`UNAUTHORIZED` |
 | `allow *` bundle | spawn record still carries `no_tools` true, `allow_tools` false |
-| credential canary in authority | canary absent from result and spawn record |
+| credential canary in authority | canary absent from result, spawn record and `repr` |
+
+### R01 — public surface
+
+| Case | Oracle |
+| --- | --- |
+| public `run` signature | exactly `bundle, request, authority, *, cancellation`; no `execute`, no `cancelled` |
+| `RuntimeAuthority(...)` called directly | `TypeError`; the factory with no driver is `ValueError` |
 
 ### T04 — F25 result and terminal evidence
 
 | Case | Oracle |
 | --- | --- |
 | cancelled before admission | `rejected`/`CANCELLED`, zero spawns |
-| cleanup `unverified` | `failed`/`CLEANUP_FAILED`, no output |
+| cleanup `unverified` or `failed` | `failed`/`CLEANUP_FAILED`, no output |
+| cleanup `failed` after `HARNESS_FAILED`, failure text carrying native stderr | `failed`/`CLEANUP_FAILED`, `cause` `HARNESS_FAILED`, native text absent |
+| nominal success with exit `1` or exit `None` | `failed`/`HARNESS_FAILED`, no output |
 | native terminal `failed`, exit `1` | `failed`/`HARNESS_FAILED`, no output |
-| exit `0`, no terminal evidence | not `succeeded`, no output |
-| foreign `session_id` | `failed`/`HARNESS_PROTOCOL`, no output |
-| unknown terminal token, malformed event text | `failed`/`HARNESS_PROTOCOL`, no output |
-| output 256 KiB + 1 | `failed`/`OUTPUT_LIMIT`, no output |
+| exit `0`, no terminal evidence | `failed`/`HARNESS_PROTOCOL`, no output |
+| events naming a foreign session, a mix of sessions, or no session | `failed`/`HARNESS_PROTOCOL`, no output |
+| events repeating the admitted session | `succeeded`, `session_id` is the admitted one |
+| unknown or `unparseable` normalized terminal token | `failed`/`HARNESS_PROTOCOL`, no output |
+| result text 256 KiB + 1, or streamed native output 2 MiB + 1 | `failed`/`OUTPUT_LIMIT`, no output |
+| result text exactly 256 KiB and streamed output exactly 2 MiB | `succeeded` |
 | empty output on `succeeded` terminal | `failed`/`HARNESS_PROTOCOL`, no output |
 
 ### F26-01 — CLI
 
 | Case | Oracle |
 | --- | --- |
-| `run` with a prompt (not a bundle) on stdin | stdout begins with a JSON object, exit `2`, body `rejected`/`INVALID_INPUT`, prompt absent from stderr |
+| `--bundle -` | exit `2`, nothing on stdout |
+| `--request-id`, `--model` or `--timeout-s` missing | exit `2`, nothing on stdout |
+| bundle file holding a prompt | exit `2`, no stdout, one JSON error `INVALID_INPUT` on stderr, prompt never echoed |
+| stdin prompt not UTF-8 | exit `2`, one JSON error `INVALID_INPUT` on stderr |
+| model differing from the bundle | exit `2`, one JSON error `UNAUTHORIZED` on stderr |
+| no operator-selected trusted binding | exit `2`, one JSON error `UNAUTHORIZED` on stderr (no ambient discovery) |
 
-The CLI oracle is the presence of the result document, so a missing `run` command is a behaviour Red on the seam rather than a parse error.
+The CLI oracle is the frozen preflight convention (nothing on stdout, exactly one sanitized JSON error on stderr with the stable code). The existing F16 command set answers an unknown command with `USAGE`, so every case except the `--bundle -` usage case is a behaviour Red until `run` exists; the `--bundle -` case can be satisfied by that generic usage path and is not evidence that `run` exists.
 
 ## Current result (component lane, exact base `62a7ce95`)
 
-`35 failed, 1 passed`. All 35 failures are behavioural: 34 raise `NotImplementedError: runtime foundation is not implemented` on the named seam, 1 fails the CLI result-document assertion. There are no import, collection or fixture errors. `tests/test_definition_contract.py` is unchanged at `223 passed`. `ruff check` passes for `ai_compose_kit` and `tests`. The repository CI runs only `test_definition_contract.py`, so this file does not alter CI state.
+Not executed on the cloud node (CI-only restriction; the repository workflow does not trigger for this branch). Expected: every `test_t*` and `test_cli_*` case a behaviour Red — `NotImplementedError: runtime foundation is not implemented` on the private seam, or a CLI convention the F16 command set does not meet — except the `--bundle -` usage case noted above. Green by construction at this head: the oracle bundle guard and the three R01 structural oracles (public signature, direct construction refused, canary-free `repr`). No import, collection or fixture errors are expected; this has not been run and is not claimed as observed. `tests/test_definition_contract.py` is unchanged at `223 passed`. `ruff check` passes for `ai_compose_kit` and `tests`. The repository CI runs only `test_definition_contract.py` on `design/agent-definition` pushes, so this file does not alter CI state and **PR CI for #62 is NOT RUN** (Lead review R05).
 
 ## Native cases (to be formed before Design Ready can be complete)
 

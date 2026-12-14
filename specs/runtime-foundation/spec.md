@@ -8,17 +8,17 @@ One synchronous one-shot Run of an immutable AI-F16 definition revision against 
 
 ### F23-01 — Request
 
-A closed JSON object. Exactly: `schema_version` integer `1` (not boolean); `request_id` nonblank string of at most 128 UTF-8 bytes; `model` a string in the F16 short form `provider/model[#variant]`; `prompt` nonblank valid Unicode of at most 65536 UTF-8 bytes; `timeout_s` strict integer `1..120` (not boolean, not float). `hard_token_limit` and `hard_cost_limit` are recognized only to be refused. Any other key, any type or bound violation is `INVALID_INPUT`. There is no implicit, default or latest model: omitting `model` is `INVALID_INPUT`.
+A closed JSON object. Exactly: `schema_version` integer `1` (not boolean); `request_id` nonblank string of at most 128 UTF-8 bytes; `model` a string in the F16 short form `provider/model[#variant]`; `prompt` nonblank valid Unicode of at most 65536 UTF-8 bytes; `timeout_s` strict integer `1..120` (not boolean, not float). Text bounds are counted in strict UTF-8 bytes; an unpaired surrogate is `INVALID_INPUT`. `hard_token_limit` and `hard_cost_limit` are recognized only to be refused, by presence — even when null — as `UNSUPPORTED_POLICY`. A key that would select an endpoint, executable, configuration, environment, credential, binding or driver is not part of the closed request and is `INVALID_INPUT`. Any other key, any type or bound violation is `INVALID_INPUT`. There is no implicit, default or latest model: omitting `model` is `INVALID_INPUT`.
 
 The validated bundle is separate bytes, validated with the unchanged F16 `parse_and_validate_bundle`; its canonical bytes and SHA-256 are the definition identity and are never mutated.
 
 ### F23-02 — Run result
 
-Exactly: `status` one of `rejected`, `succeeded`, `failed`, `cancelled`, `timed_out`; `error` a stable code or null; `request_id`; `definition_id`; `definition_revision`; `definition_digest`; `harness` `{id, version}`; `model` the effective nonsecret selection; `session_id` when a native session was observed, else null; `elapsed_ms`; `usage` an observed measured object or null; `cleanup` one of `verified`, `unverified`, `failed`, `not_started`; `output` present only when `status` is `succeeded`. Unknown usage is null. No hard-budget conclusion is drawn from step counts, estimates or absent usage.
+Exactly: `status` one of `rejected`, `succeeded`, `failed`, `cancelled`, `timed_out`; `error` a stable code or null; `request_id`; `definition_id`; `definition_revision`; `definition_digest`; `harness` `{id, version}`; `model` the effective nonsecret selection; `session_id` when a native session was observed, else null; `elapsed_ms`; `usage` an observed measured object or null; `cleanup` one of `verified`, `unverified`, `failed`, `not_started`; `output` present only when `status` is `succeeded`; `cause` the stable code of an earlier terminal cause retained behind a cleanup failure, else null. Unknown usage is null. No hard-budget conclusion is drawn from step counts, estimates or absent usage.
 
 ### F23-03 — Terminal state machine
 
-Preflight rejection produces `rejected` with no native spawn. An admitted Run reaches exactly one terminal outcome. If cancellation is raised before admission it wins and nothing is spawned. After admission the first observed authoritative terminal cause wins; concurrent cancel, deadline and native-terminal signals are serialized so that no later signal rewrites the outcome. `succeeded` requires all of: a native terminal outcome correlated to the admitted session, a supported exit, no protocol, limit or policy failure, and verified owned cleanup. Timeout and cancellation never yield success. Uncertain cleanup yields `failed`/`CLEANUP_FAILED` and no output. A zero exit without terminal evidence is not success.
+Preflight rejection produces `rejected` with no native spawn. An admitted Run reaches exactly one terminal outcome. If cancellation is raised before admission it wins and nothing is spawned. After admission the first observed authoritative terminal cause wins; concurrent cancel, deadline and native-terminal signals are serialized so that no later signal rewrites the outcome. `succeeded` requires all of: a native terminal outcome correlated to the admitted session, a supported exit, no protocol, limit or policy failure, and verified owned cleanup. Timeout and cancellation never yield success. Uncertain or failed cleanup yields `failed`/`CLEANUP_FAILED` and no output; when another terminal cause was observed first, its stable code is kept in `cause` and never its native text, so no later signal turns the outcome into a success. A nominal success with a nonzero or unknown exit is `HARNESS_FAILED`. A zero exit without terminal evidence is `HARNESS_PROTOCOL`. A native terminal is correlated to the admitted Run only when every observed native event names the session the driver admitted; a foreign, mixed or absent session id is `HARNESS_PROTOCOL`. Native stdout and stderr are counted as streamed; a terminal that carries no result text is `HARNESS_PROTOCOL` in this text-output slice.
 
 ### F23-04 — Stable errors
 
@@ -30,7 +30,7 @@ The deadline is monotonic and covers spawn, read and settle; `timeout_s` is an e
 
 ### F24-01 — Native binding
 
-The harness is the exact pinned OpenCode V2.5.0. The requested, stored and authorized models are compared as exact parsed provider/model/variant tuples; any mismatch, alias or fallback is `UNAUTHORIZED`. A profile that is disabled or `subagent`-only is `UNAUTHORIZED` for a top-level Run. `hidden` is display metadata and has no permission meaning.
+The harness is the exact pinned OpenCode V2.5.0. The requested, stored and authorized models are compared as exact parsed provider/model/variant tuples; any mismatch among the three, alias or fallback is `UNAUTHORIZED`. A profile that is disabled or `subagent`-only is `UNAUTHORIZED` for a top-level Run. `hidden` is display metadata and has no permission meaning.
 
 ### F24-02 — Effective policy
 
@@ -38,7 +38,7 @@ The effective policy is generated, minimal and denies all tool and side-effect c
 
 ### F24-03 — Authority
 
-The runtime authority is a trusted integration input supplied by the local application or operator, never a field of the request. It binds the model and the synthetic provider endpoint. A caller string principal, URL, model, command or config is not authentication. Credentials are runtime-only, excluded from argv, persisted config, output, errors and traces.
+The runtime authority is a trusted integration input, never a field of the request and never assembled by a caller: only the trusted local composition root builds it, from an explicit operator-selected verified synthetic binding and the contained driver that binding names, and it binds the exact parsed model. The public Run function takes no execution callback and no proof booleans; the contained driver is reached only through a module-private seam that is also the component test injection point. An authority object is not authentication against arbitrary code running in the same process. In this slice it carries no real secret: a credential is a runtime-only synthetic canary that reaches the driver and is never returned, logged or placed in a result, error or trace. A caller string principal, URL, model, command or config is not authentication. Credentials are runtime-only, excluded from argv, persisted config, output, errors and traces.
 
 ### F25-01 — Session
 
@@ -50,7 +50,7 @@ Combined native stdout and stderr are capped at 2 MiB, counted as streamed befor
 
 ### F26-01 — CLI
 
-`run` reads the bundle and prompt from stdin with an explicit model and timeout, and prints exactly one bounded JSON RunResult. Exit `0` success, `2` invalid, unsupported or preflight authorization failure, `4` admitted failure, `5` cancelled, `6` timeout. Existing F16 commands and exit codes are unchanged. The prompt never appears on argv.
+`run` takes the bundle as an explicit local operator-selected regular file (`--bundle FILE`; `-` is usage), the prompt as bounded UTF-8 on stdin only, and requires `--request-id ID`, `--model MODEL` and `--timeout-s N`; the trusted local binding is selected explicitly by the composition root, never discovered from the environment (its concrete mechanism follows the native evidence). The bundle and the prompt are never both read from unframed stdin, and the prompt never appears on argv. Preflight puts nothing on stdout and exactly one sanitized JSON error on stderr: exit `2` for invalid, unsupported or preflight authorization failure and for parser usage, `4` when the harness is unavailable, `5` for cancellation before admission. An admitted Run prints exactly one bounded JSON RunResult on stdout with exit `0` success, `4` admitted failure, `5` cancelled, `6` timeout. Existing F16 commands and exit codes are unchanged.
 
 ### F29-01 — Usage
 
