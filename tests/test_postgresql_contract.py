@@ -48,7 +48,9 @@ def grant_runtime_privileges(conn, sql, runtime_role):
     role = sql.Identifier(runtime_role)
     conn.execute(sql.SQL("GRANT USAGE ON SCHEMA ai_compose_kit TO {}").format(role))
     conn.execute(sql.SQL("GRANT SELECT ON ai_compose_kit.schema_migration TO {}").format(role))
-    conn.execute(sql.SQL("GRANT SELECT, INSERT ON ai_compose_kit.agent_definition_revision TO {}").format(role))
+    conn.execute(
+        sql.SQL("GRANT SELECT, INSERT ON ai_compose_kit.agent_definition_revision TO {}").format(role)
+    )
 
 
 def command(*args, db=None, migration=None):
@@ -60,8 +62,12 @@ def command(*args, db=None, migration=None):
     if migration is not None:
         env["AICOMPOSEKIT_MIGRATION_URL"] = migration
     return subprocess.run(
-        [sys.executable, "-m", *args], cwd=ROOT, env=env,
-        capture_output=True, timeout=30, check=False,
+        [sys.executable, "-m", *args],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        timeout=30,
+        check=False,
     )
 
 
@@ -132,8 +138,7 @@ def test_failed_migration_rolls_back_atomically(disposable_env, tmp_path):
     broken = tmp_path / "broken-migration"
     broken.mkdir()
     (broken / "0001_failure.sql").write_text(
-        "CREATE TABLE ai_compose_kit.rollback_probe (id integer);\n"
-        "SELECT 1 / 0;\n",
+        "CREATE TABLE ai_compose_kit.rollback_probe (id integer);\nSELECT 1 / 0;\n",
         encoding="utf-8",
     )
     with pytest.raises(error) as raised:
@@ -170,7 +175,10 @@ def test_explicit_migration_fresh_repeat_and_checksum(disposable_env):
     assert repeat.returncode == 0
     assert repeat.stderr == b""
     with pg.connect(migration, connect_timeout=5) as conn:
-        assert conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall() == expected_history
+        assert (
+            conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall()
+            == expected_history
+        )
 
 
 @pytest.fixture(scope="module")
@@ -276,9 +284,10 @@ def test_fresh_store_empty_list_and_native_roundtrip(store_db):
     _, _, _, _, store, _, _ = store_db
     definition = importlib.import_module("ai_compose_kit.definition")
     assert store.list_revisions() == []
-    assert store.import_bundle(
-        definition.import_native(NATIVE, name="Example Reviewer", revision=1)
-    ) == "created"
+    assert (
+        store.import_bundle(definition.import_native(NATIVE, name="Example Reviewer", revision=1))
+        == "created"
+    )
     assert store.get_bundle("ack-reviewer", 1) == GOLDEN
     assert definition.export_native(GOLDEN) == encode(json.loads(NATIVE))
 
@@ -429,12 +438,14 @@ def test_pagination_and_runtime_permissions(store_db):
         assert store.import_bundle(bundle(key, revision)) == "created"
     with pg.connect(runtime, connect_timeout=5) as conn:
         rows = conn.execute(
-            "SELECT definition_id, revision, bundle FROM " + TABLE +
-            ' ORDER BY definition_id COLLATE "C", revision'
+            "SELECT definition_id, revision, bundle FROM "
+            + TABLE
+            + ' ORDER BY definition_id COLLATE "C", revision'
         ).fetchall()
     expected = [
         {key: obj[key] for key in ("definition_id", "revision", "name", "harness")}
-        for _, _, data in rows for obj in [json.loads(data)]
+        for _, _, data in rows
+        for obj in [json.loads(data)]
     ]
     actual = []
     cursor = None
@@ -456,11 +467,16 @@ def test_pagination_and_runtime_permissions(store_db):
         assert raised.value.code == "INVALID_INPUT"
 
     with pg.connect(migration, connect_timeout=5) as conn:
-        ledger_before = conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall()
+        ledger_before = conn.execute(
+            "SELECT version, checksum FROM " + LEDGER + " ORDER BY version"
+        ).fetchall()
 
     # Positive allowed runtime DML: SELECT on ledger and revisions, INSERT on revisions (rolled back).
     with pg.connect(runtime, connect_timeout=5) as conn:
-        assert conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall() == ledger_before
+        assert (
+            conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall()
+            == ledger_before
+        )
         assert conn.execute(
             "SELECT bundle FROM " + TABLE + " WHERE definition_id=%s AND revision=%s", ("ack-page-a", 2)
         ).fetchone()[0] == bundle("ack-page-a", 2)
@@ -495,7 +511,10 @@ def test_pagination_and_runtime_permissions(store_db):
     # Verify both data and ledger state remain unchanged after all denied attempts.
     assert store.get_bundle("ack-page-a", 2) == bundle("ack-page-a", 2)
     with pg.connect(migration, connect_timeout=5) as conn:
-        assert conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall() == ledger_before
+        assert (
+            conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall()
+            == ledger_before
+        )
 
 
 def test_cli_native_storage_roundtrip_and_errors(store_db, tmp_path):
@@ -507,8 +526,14 @@ def test_cli_native_storage_roundtrip_and_errors(store_db, tmp_path):
     path.write_bytes(native_bytes)
 
     result = command(
-        "ai_compose_kit", "import-native", "--name", "Example Reviewer",
-        "--revision", "1", str(path), db=runtime,
+        "ai_compose_kit",
+        "import-native",
+        "--name",
+        "Example Reviewer",
+        "--revision",
+        "1",
+        str(path),
+        db=runtime,
     )
     assert result.returncode == 0 and json.loads(result.stdout) == {"status": "created"}
     assert result.stderr == b""
@@ -537,7 +562,11 @@ def test_cli_native_storage_roundtrip_and_errors(store_db, tmp_path):
     assert result.returncode == 0 and json.loads(result.stdout) == store.list_revisions(limit=1)
 
     result = command("ai_compose_kit", "export-bundle", "--id", "ack-cli", "--revision", "2", db=runtime)
-    assert result.returncode == 3 and result.stdout == b"" and json.loads(result.stderr) == {"error": "NOT_FOUND"}
+    assert (
+        result.returncode == 3
+        and result.stdout == b""
+        and json.loads(result.stderr) == {"error": "NOT_FOUND"}
+    )
 
     # CLI storage error on unreachable DSN redacts credentials.
     bad_dsn = "postgresql://ack_test_run:sentinel-db-secret@127.0.0.1:1/ack_test_db"
@@ -574,7 +603,9 @@ def test_invalid_stored_bytes_identity_and_ledger_history(store_db):
                 assert raised.value.code == "STORAGE_ERROR"
         finally:
             with pg.connect(migration, connect_timeout=5) as conn:
-                conn.execute("DELETE FROM " + TABLE + " WHERE definition_id=%s AND revision=%s", (def_id, rev))
+                conn.execute(
+                    "DELETE FROM " + TABLE + " WHERE definition_id=%s AND revision=%s", (def_id, rev)
+                )
 
     # 1) Tampered checksum: migrate and runtime refuse without rewriting ledger.
     with pg.connect(migration, connect_timeout=5) as conn:
@@ -583,12 +614,17 @@ def test_invalid_stored_bytes_identity_and_ledger_history(store_db):
         conn.execute("UPDATE " + LEDGER + " SET checksum=%s WHERE version=%s", (wrong, version))
     try:
         res = command("ai_compose_kit.migrate", migration=migration)
-        assert res.returncode == 4 and res.stdout == b"" and json.loads(res.stderr) == {"error": "STORAGE_ERROR"}
+        assert (
+            res.returncode == 4 and res.stdout == b"" and json.loads(res.stderr) == {"error": "STORAGE_ERROR"}
+        )
         with pytest.raises(error) as raised:
             store.list_revisions()
         assert raised.value.code == "STORAGE_ERROR"
         with pg.connect(migration, connect_timeout=5) as conn:
-            assert conn.execute("SELECT checksum FROM " + LEDGER + " WHERE version=%s", (version,)).fetchone()[0] == wrong
+            assert (
+                conn.execute("SELECT checksum FROM " + LEDGER + " WHERE version=%s", (version,)).fetchone()[0]
+                == wrong
+            )
     finally:
         with pg.connect(migration, connect_timeout=5) as conn:
             conn.execute("UPDATE " + LEDGER + " SET checksum=%s WHERE version=%s", (checksum, version))
@@ -625,4 +661,6 @@ def test_invalid_stored_bytes_identity_and_ledger_history(store_db):
             assert conn.execute("SELECT version, checksum FROM " + LEDGER).fetchall() == []
     finally:
         with pg.connect(migration, connect_timeout=5) as conn:
-            conn.execute("INSERT INTO " + LEDGER + " (version, checksum) VALUES (%s, %s)", (version, checksum))
+            conn.execute(
+                "INSERT INTO " + LEDGER + " (version, checksum) VALUES (%s, %s)", (version, checksum)
+            )

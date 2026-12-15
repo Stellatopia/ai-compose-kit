@@ -1,0 +1,531 @@
+{
+  "description": "Reserve item A02 parity oracle. Each scenario gives the same situation in two provider wire shapes and the one typed result both adapters must produce. null usage means not reported; 0 means a reported zero.",
+  "scenarios": [
+    {
+      "name": "stop-with-usage",
+      "chat_completions": {
+        "status": 200,
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": "Hello"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 3,
+            "completion_tokens": 1
+          }
+        }
+      },
+      "messages": {
+        "status": 200,
+        "body": {
+          "content": [
+            {
+              "type": "text",
+              "text": "Hello"
+            }
+          ],
+          "stop_reason": "end_turn",
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 1
+          }
+        }
+      },
+      "expected": {
+        "kind": "completion",
+        "text": "Hello",
+        "finish": "stop",
+        "input_tokens": 3,
+        "output_tokens": 1
+      }
+    },
+    {
+      "name": "reported-zero-output",
+      "chat_completions": {
+        "status": 200,
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": ""
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 3,
+            "completion_tokens": 0
+          }
+        }
+      },
+      "messages": {
+        "status": 200,
+        "body": {
+          "content": [],
+          "stop_reason": "end_turn",
+          "usage": {
+            "input_tokens": 3,
+            "output_tokens": 0
+          }
+        }
+      },
+      "expected": {
+        "kind": "completion",
+        "text": "",
+        "finish": "stop",
+        "input_tokens": 3,
+        "output_tokens": 0
+      }
+    },
+    {
+      "name": "usage-not-reported",
+      "chat_completions": {
+        "status": 200,
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": "Hi"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "messages": {
+        "status": 200,
+        "body": {
+          "content": [
+            {
+              "type": "text",
+              "text": "Hi"
+            }
+          ],
+          "stop_reason": "end_turn"
+        }
+      },
+      "expected": {
+        "kind": "completion",
+        "text": "Hi",
+        "finish": "stop",
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    },
+    {
+      "name": "usage-null-and-partial",
+      "chat_completions": {
+        "status": 200,
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": "Hi"
+              },
+              "finish_reason": "stop"
+            }
+          ],
+          "usage": null
+        }
+      },
+      "messages": {
+        "status": 200,
+        "body": {
+          "content": [
+            {
+              "type": "text",
+              "text": "Hi"
+            }
+          ],
+          "stop_reason": "end_turn",
+          "usage": {
+            "input_tokens": 2
+          }
+        }
+      },
+      "expected": {
+        "kind": "completion",
+        "text": "Hi",
+        "finish": "stop",
+        "input_tokens": null,
+        "output_tokens": null,
+        "messages_input_tokens": 2
+      }
+    },
+    {
+      "name": "length-finish",
+      "chat_completions": {
+        "status": 200,
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": "cut"
+              },
+              "finish_reason": "length"
+            }
+          ],
+          "usage": {
+            "prompt_tokens": 1,
+            "completion_tokens": 2
+          }
+        }
+      },
+      "messages": {
+        "status": 200,
+        "body": {
+          "content": [
+            {
+              "type": "text",
+              "text": "cut"
+            }
+          ],
+          "stop_reason": "max_tokens",
+          "usage": {
+            "input_tokens": 1,
+            "output_tokens": 2
+          }
+        }
+      },
+      "expected": {
+        "kind": "completion",
+        "text": "cut",
+        "finish": "length",
+        "input_tokens": 1,
+        "output_tokens": 2
+      }
+    },
+    {
+      "name": "tool-calls-finish",
+      "chat_completions": {
+        "status": 200,
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": ""
+              },
+              "finish_reason": "tool_calls"
+            }
+          ]
+        }
+      },
+      "messages": {
+        "status": 200,
+        "body": {
+          "content": [],
+          "stop_reason": "tool_use"
+        }
+      },
+      "expected": {
+        "kind": "completion",
+        "text": "",
+        "finish": "tool_calls",
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    },
+    {
+      "name": "non-text-blocks-ignored",
+      "chat_completions": {
+        "status": 200,
+        "body": {
+          "choices": [
+            {
+              "message": {
+                "content": "a\nb"
+              },
+              "finish_reason": "stop"
+            }
+          ]
+        }
+      },
+      "messages": {
+        "status": 200,
+        "body": {
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "x"
+            },
+            {
+              "type": "text",
+              "text": "a"
+            },
+            {
+              "type": "text",
+              "text": "\nb"
+            }
+          ],
+          "stop_reason": "stop_sequence"
+        }
+      },
+      "expected": {
+        "kind": "completion",
+        "text": "a\nb",
+        "finish": "stop",
+        "input_tokens": null,
+        "output_tokens": null
+      }
+    },
+    {
+      "name": "rate-limited",
+      "chat_completions": {
+        "status": 429,
+        "body": {
+          "error": {
+            "message": "sentinel-rate",
+            "type": "requests"
+          }
+        }
+      },
+      "messages": {
+        "status": 429,
+        "body": {
+          "type": "error",
+          "error": {
+            "type": "rate_limit_error",
+            "message": "sentinel-rate"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "rate_limited",
+        "retryable": true
+      }
+    },
+    {
+      "name": "overloaded",
+      "chat_completions": {
+        "status": 503,
+        "body": {
+          "error": {
+            "message": "sentinel-busy",
+            "code": "overloaded"
+          }
+        }
+      },
+      "messages": {
+        "status": 529,
+        "body": {
+          "type": "error",
+          "error": {
+            "type": "overloaded_error",
+            "message": "sentinel-busy"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "overloaded",
+        "retryable": true
+      }
+    },
+    {
+      "name": "authentication",
+      "chat_completions": {
+        "status": 401,
+        "body": {
+          "error": {
+            "message": "sentinel-key",
+            "code": "invalid_api_key"
+          }
+        }
+      },
+      "messages": {
+        "status": 401,
+        "body": {
+          "error": {
+            "type": "authentication_error",
+            "message": "sentinel-key"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "authentication",
+        "retryable": false
+      }
+    },
+    {
+      "name": "permission",
+      "chat_completions": {
+        "status": 403,
+        "body": {
+          "error": {
+            "message": "sentinel-denied",
+            "code": "permission_denied"
+          }
+        }
+      },
+      "messages": {
+        "status": 403,
+        "body": {
+          "error": {
+            "type": "permission_error",
+            "message": "sentinel-denied"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "permission",
+        "retryable": false
+      }
+    },
+    {
+      "name": "not-found",
+      "chat_completions": {
+        "status": 404,
+        "body": {
+          "error": {
+            "message": "sentinel-missing",
+            "code": "model_not_found"
+          }
+        }
+      },
+      "messages": {
+        "status": 404,
+        "body": {
+          "error": {
+            "type": "not_found_error",
+            "message": "sentinel-missing"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "not_found",
+        "retryable": false
+      }
+    },
+    {
+      "name": "context-length",
+      "chat_completions": {
+        "status": 400,
+        "body": {
+          "error": {
+            "message": "sentinel-long",
+            "code": "context_length_exceeded"
+          }
+        }
+      },
+      "messages": {
+        "status": 400,
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "message": "prompt is too long: 250000 tokens > 200000 maximum"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "context_length",
+        "retryable": false
+      }
+    },
+    {
+      "name": "invalid-request",
+      "chat_completions": {
+        "status": 400,
+        "body": {
+          "error": {
+            "message": "sentinel-bad",
+            "code": "invalid_request_error"
+          }
+        }
+      },
+      "messages": {
+        "status": 400,
+        "body": {
+          "error": {
+            "type": "invalid_request_error",
+            "message": "sentinel-bad"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "invalid_request",
+        "retryable": false
+      }
+    },
+    {
+      "name": "server-error",
+      "chat_completions": {
+        "status": 500,
+        "body": {
+          "error": {
+            "message": "sentinel-boom"
+          }
+        }
+      },
+      "messages": {
+        "status": 500,
+        "body": {
+          "error": {
+            "type": "api_error",
+            "message": "sentinel-boom"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "unavailable",
+        "retryable": true
+      }
+    },
+    {
+      "name": "unrecognized-status",
+      "chat_completions": {
+        "status": 418,
+        "body": {
+          "error": {
+            "message": "sentinel-teapot"
+          }
+        }
+      },
+      "messages": {
+        "status": 418,
+        "body": {
+          "error": {
+            "type": "teapot_error",
+            "message": "sentinel-teapot"
+          }
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "provider_error",
+        "retryable": false
+      }
+    },
+    {
+      "name": "malformed-success",
+      "chat_completions": {
+        "status": 200,
+        "body": {
+          "choices": []
+        }
+      },
+      "messages": {
+        "status": 200,
+        "body": {
+          "content": "not-a-list"
+        }
+      },
+      "expected": {
+        "kind": "error",
+        "code": "provider_error",
+        "retryable": false
+      }
+    }
+  ]
+}
