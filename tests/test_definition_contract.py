@@ -53,39 +53,60 @@ def test_canonical_and_native_round_trip(api, monkeypatch):
     assert api.export_native(GOLDEN) == encode(json.loads(NATIVE))
 
 
-@pytest.mark.parametrize("field,value", [
-    ("schema_version", True), ("revision", False), ("revision", 0),
-    ("revision", 2147483648), ("definition_id", "ack-"), ("definition_id", "ack-A"),
-    ("definition_id", "ack-" + "a" * 60), ("name", ""), ("name", " "),
-    ("name", "a" * 129), ("instance_id", "synthetic"), ("api_key", "sentinel-not-a-secret"),
-    ("harness", {"id": "opencode", "version": "2.5.0", "other": True}),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("schema_version", True),
+        ("revision", False),
+        ("revision", 0),
+        ("revision", 2147483648),
+        ("definition_id", "ack-"),
+        ("definition_id", "ack-A"),
+        ("definition_id", "ack-" + "a" * 60),
+        ("name", ""),
+        ("name", " "),
+        ("name", "a" * 129),
+        ("instance_id", "synthetic"),
+        ("api_key", "sentinel-not-a-secret"),
+        ("harness", {"id": "opencode", "version": "2.5.0", "other": True}),
+    ],
+)
 def test_invalid_envelope(api, error, field, value):
     with pytest.raises(error) as raised:
         api.validate_bundle(variant(field, value))
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("field,value", [
-    ("schema_version", 2),
-    ("harness", {"id": "other", "version": "1.0.0"}),
-    ("harness", {"id": "opencode", "version": "1.19.6"}),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("schema_version", 2),
+        ("harness", {"id": "other", "version": "1.0.0"}),
+        ("harness", {"id": "opencode", "version": "1.19.6"}),
+    ],
+)
 def test_unsupported_version(api, error, field, value):
     with pytest.raises(error) as raised:
         api.validate_bundle(variant(field, value))
     assert raised.value.code == "UNSUPPORTED_VERSION"
 
 
-@pytest.mark.parametrize("payload", [
-    b"[]", b"null", b"\xef\xbb\xbf" + BUNDLE, b"\xff", BUNDLE + b"{}",
-    GOLDEN.replace(b'"revision":1', b'"revision":1,"revision":1'),
-    GOLDEN.replace(b'"steps":8', b'"steps":8,"steps":9'),
-    GOLDEN.replace(b'"steps":8', b'"steps":NaN'),
-    GOLDEN.replace(b'"steps":8', b'"steps":Infinity'),
-    GOLDEN.replace(b'Example Reviewer', b'\\ud800'),
-    GOLDEN.replace(b'Example Reviewer', b'\\u0000'),
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"[]",
+        b"null",
+        b"\xef\xbb\xbf" + BUNDLE,
+        b"\xff",
+        BUNDLE + b"{}",
+        GOLDEN.replace(b'"revision":1', b'"revision":1,"revision":1'),
+        GOLDEN.replace(b'"steps":8', b'"steps":8,"steps":9'),
+        GOLDEN.replace(b'"steps":8', b'"steps":NaN'),
+        GOLDEN.replace(b'"steps":8', b'"steps":Infinity'),
+        GOLDEN.replace(b"Example Reviewer", b"\\ud800"),
+        GOLDEN.replace(b"Example Reviewer", b"\\u0000"),
+    ],
+)
 def test_invalid_serialization(api, error, payload):
     with pytest.raises(error) as raised:
         api.validate_bundle(payload)
@@ -100,30 +121,47 @@ def test_document_size(api, error):
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("field,value", [
-    ("revision", 2147483647), ("definition_id", "ack-" + "a" * 59),
-    ("name", "知" * 128),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("revision", 2147483647),
+        ("definition_id", "ack-" + "a" * 59),
+        ("name", "知" * 128),
+    ],
+)
 def test_envelope_inclusive_bounds(api, field, value):
     data = variant(field, value)
     assert api.validate_bundle(data) == data
 
 
-@pytest.mark.parametrize("field,value", [
-    ("mode", "primary"), ("mode", "subagent"), ("mode", "all"),
-    ("description", "a" * 1024), ("system", "a" * 65536),
-    ("steps", 1), ("steps", 1000), ("disabled", True), ("hidden", False),
-    ("color", "#12Ab34"), ("model", "p/org/m#low"),
-    ("model", {"providerID": "p", "model": "org/m", "variant": "low"}),
-    ("permissions", []),
-    ("permissions", [
-        {"action": "*", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "allow"},
-        {"action": "shell", "resource": "*", "effect": "ask"},
-        {"action": "read", "resource": "*", "effect": "deny"},
-        {"action": "read", "resource": "*", "effect": "deny"},
-    ]),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("mode", "primary"),
+        ("mode", "subagent"),
+        ("mode", "all"),
+        ("description", "a" * 1024),
+        ("system", "a" * 65536),
+        ("steps", 1),
+        ("steps", 1000),
+        ("disabled", True),
+        ("hidden", False),
+        ("color", "#12Ab34"),
+        ("model", "p/org/m#low"),
+        ("model", {"providerID": "p", "model": "org/m", "variant": "low"}),
+        ("permissions", []),
+        (
+            "permissions",
+            [
+                {"action": "*", "resource": "*", "effect": "deny"},
+                {"action": "read", "resource": "*", "effect": "allow"},
+                {"action": "shell", "resource": "*", "effect": "ask"},
+                {"action": "read", "resource": "*", "effect": "deny"},
+                {"action": "read", "resource": "*", "effect": "deny"},
+            ],
+        ),
+    ],
+)
 def test_native_values_preserved(api, field, value):
     data = variant(field, value, native=True)
     assert api.validate_bundle(data) == data
@@ -132,20 +170,39 @@ def test_native_values_preserved(api, field, value):
     assert api.import_native(native, name="Example Reviewer", revision=1) == data
 
 
-@pytest.mark.parametrize("field,value", [
-    ("mode", "invalid"), ("description", ""), ("description", "a" * 1025),
-    ("system", " "), ("system", "a" * 65537), ("steps", 0), ("steps", 1001),
-    ("steps", True), ("disabled", "true"), ("hidden", 1), ("color", "red"),
-    ("model", "missing-provider"), ("model", "p//m"), ("model", "p/m#"),
-    ("model", "p/m#low#high"), ("model", "https://example.test/m"),
-    ("model", {"providerID": "p", "model": "m", "variant": None}),
-    ("model", {"providerID": "p", "model": "m", "key": "sentinel-not-a-secret"}),
-    ("permissions", {}), ("permissions", [{"action": "*", "resource": "*", "effect": "invalid"}]),
-    ("permissions", [{"action": "", "resource": "*", "effect": "deny"}]),
-    ("permissions", [{"action": "*", "resource": "*", "effect": "deny", "extra": True}]),
-    ("request", {}), ("provider", {}), ("mcp", {}), ("tools", {}),
-    ("prompt", "legacy"), ("permission", {}),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("mode", "invalid"),
+        ("description", ""),
+        ("description", "a" * 1025),
+        ("system", " "),
+        ("system", "a" * 65537),
+        ("steps", 0),
+        ("steps", 1001),
+        ("steps", True),
+        ("disabled", "true"),
+        ("hidden", 1),
+        ("color", "red"),
+        ("model", "missing-provider"),
+        ("model", "p//m"),
+        ("model", "p/m#"),
+        ("model", "p/m#low#high"),
+        ("model", "https://example.test/m"),
+        ("model", {"providerID": "p", "model": "m", "variant": None}),
+        ("model", {"providerID": "p", "model": "m", "key": "sentinel-not-a-secret"}),
+        ("permissions", {}),
+        ("permissions", [{"action": "*", "resource": "*", "effect": "invalid"}]),
+        ("permissions", [{"action": "", "resource": "*", "effect": "deny"}]),
+        ("permissions", [{"action": "*", "resource": "*", "effect": "deny", "extra": True}]),
+        ("request", {}),
+        ("provider", {}),
+        ("mcp", {}),
+        ("tools", {}),
+        ("prompt", "legacy"),
+        ("permission", {}),
+    ],
+)
 def test_invalid_native_fields(api, error, field, value):
     with pytest.raises(error) as raised:
         api.validate_bundle(variant(field, value, native=True))
@@ -177,7 +234,11 @@ def cli(*args):
     env.pop("AICOMPOSEKIT_MIGRATION_URL", None)
     return subprocess.run(
         [sys.executable, "-m", "ai_compose_kit", *args],
-        cwd=ROOT, env=env, capture_output=True, timeout=15, check=False,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        timeout=15,
+        check=False,
     )
 
 
@@ -230,9 +291,17 @@ def test_canonical_byte_expansion_at_bound(api, error):
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("field", [
-    "schema_version", "definition_id", "revision", "name", "harness", "native_config",
-])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "schema_version",
+        "definition_id",
+        "revision",
+        "name",
+        "harness",
+        "native_config",
+    ],
+)
 def test_missing_required_envelope_field(api, error, field):
     obj = json.loads(BUNDLE)
     del obj[field]
@@ -250,39 +319,60 @@ def test_missing_required_native_field(api, error, field):
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("field,value", [
-    ("schema_version", "1"), ("schema_version", 1.0), ("schema_version", None), ("schema_version", [1]),
-    ("revision", "1"), ("revision", 1.5), ("revision", None),
-    ("definition_id", None), ("definition_id", 1),
-    ("name", None), ("name", 5), ("name", ["x"]),
-    ("native_config", None), ("native_config", "opencode"), ("native_config", []),
-    ("harness", None), ("harness", "opencode"), ("harness", ["opencode"]),
-    ("harness", {"id": "opencode"}),
-    ("harness", {"id": 2, "version": "2.5.0"}),
-    ("harness", {"id": "opencode", "version": 2.5}),
-    ("harness", {"id": "opencode", "version": ""}),
-    ("harness", {"id": "opencode", "version": "   "}),
-    ("harness", {"id": "opencode", "version": None}),
-    ("harness", {"id": None, "version": "2.5.0"}),
-])
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("schema_version", "1"),
+        ("schema_version", 1.0),
+        ("schema_version", None),
+        ("schema_version", [1]),
+        ("revision", "1"),
+        ("revision", 1.5),
+        ("revision", None),
+        ("definition_id", None),
+        ("definition_id", 1),
+        ("name", None),
+        ("name", 5),
+        ("name", ["x"]),
+        ("native_config", None),
+        ("native_config", "opencode"),
+        ("native_config", []),
+        ("harness", None),
+        ("harness", "opencode"),
+        ("harness", ["opencode"]),
+        ("harness", {"id": "opencode"}),
+        ("harness", {"id": 2, "version": "2.5.0"}),
+        ("harness", {"id": "opencode", "version": 2.5}),
+        ("harness", {"id": "opencode", "version": ""}),
+        ("harness", {"id": "opencode", "version": "   "}),
+        ("harness", {"id": "opencode", "version": None}),
+        ("harness", {"id": None, "version": "2.5.0"}),
+    ],
+)
 def test_incorrect_scalar_and_discriminator_types(api, error, field, value):
     with pytest.raises(error) as raised:
         api.validate_bundle(variant(field, value))
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("unsupported_field,unsupported_value", [
-    ("schema_version", 2),
-    ("harness", {"id": "other", "version": "1.0.0"}),
-    ("harness", {"id": "opencode", "version": "1.19.6"}),
-])
-@pytest.mark.parametrize("bad_field,bad_value", [
-    ("revision", 0),
-    ("definition_id", "invalid"),
-    ("name", ""),
-    ("native_config", "not-an-object"),
-    ("extra_field", True),
-])
+@pytest.mark.parametrize(
+    "unsupported_field,unsupported_value",
+    [
+        ("schema_version", 2),
+        ("harness", {"id": "other", "version": "1.0.0"}),
+        ("harness", {"id": "opencode", "version": "1.19.6"}),
+    ],
+)
+@pytest.mark.parametrize(
+    "bad_field,bad_value",
+    [
+        ("revision", 0),
+        ("definition_id", "invalid"),
+        ("name", ""),
+        ("native_config", "not-an-object"),
+        ("extra_field", True),
+    ],
+)
 def test_malformed_envelope_takes_precedence_over_unsupported(
     api, error, unsupported_field, unsupported_value, bad_field, bad_value
 ):
@@ -294,25 +384,31 @@ def test_malformed_envelope_takes_precedence_over_unsupported(
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("harness", [
-    {"id": "other", "version": "1.0.0", "extra": 1},
-    {"id": "opencode", "version": "1.19.6", "extra": 1},
-    {"id": "", "version": "2.5.0"},
-    {"id": "   ", "version": "2.5.0"},
-])
+@pytest.mark.parametrize(
+    "harness",
+    [
+        {"id": "other", "version": "1.0.0", "extra": 1},
+        {"id": "opencode", "version": "1.19.6", "extra": 1},
+        {"id": "", "version": "2.5.0"},
+        {"id": "   ", "version": "2.5.0"},
+    ],
+)
 def test_malformed_discriminator_is_not_a_version_error(api, error, harness):
     with pytest.raises(error) as raised:
         api.validate_bundle(variant("harness", harness))
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("model", [
-    "p/" + "a" * 254,
-    "p/m#" + "a" * 252,
-    {"providerID": "p", "model": "a" * 254},
-    {"providerID": "p", "model": "m", "variant": "a" * 252},
-    {"providerID": "p", "model": "org/m"},
-])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "p/" + "a" * 254,
+        "p/m#" + "a" * 252,
+        {"providerID": "p", "model": "a" * 254},
+        {"providerID": "p", "model": "m", "variant": "a" * 252},
+        {"providerID": "p", "model": "org/m"},
+    ],
+)
 def test_model_reference_exact_bound(api, model):
     data = variant("model", model, native=True)
     assert api.validate_bundle(data) == data
@@ -320,31 +416,34 @@ def test_model_reference_exact_bound(api, model):
     assert json.loads(native)["agents"]["ack-reviewer"]["model"] == model
 
 
-@pytest.mark.parametrize("model", [
-    "p/" + "a" * 255,
-    "p/m#" + "a" * 253,
-    {"providerID": "p", "model": "a" * 255},
-    {"providerID": "p", "model": "m", "variant": "a" * 253},
-    "p/m/ ",
-    " p/m",
-    "p/m ",
-    "p/m#low ",
-    "/m",
-    "p/",
-    "p/m/",
-    "p/a//b",
-    {"providerID": "", "model": "m"},
-    {"providerID": "p", "model": ""},
-    {"providerID": "p", "model": "m", "variant": ""},
-    {"providerID": "p/x", "model": "m"},
-    {"providerID": "p", "model": "m#low"},
-    {"providerID": "p", "model": "m", "variant": "a/b"},
-    {"providerID": 1, "model": "m"},
-    {"providerID": "p", "model": 1},
-    {"providerID": "p", "model": "m", "variant": 1},
-    {"providerID": "p"},
-    {"model": "m"},
-])
+@pytest.mark.parametrize(
+    "model",
+    [
+        "p/" + "a" * 255,
+        "p/m#" + "a" * 253,
+        {"providerID": "p", "model": "a" * 255},
+        {"providerID": "p", "model": "m", "variant": "a" * 253},
+        "p/m/ ",
+        " p/m",
+        "p/m ",
+        "p/m#low ",
+        "/m",
+        "p/",
+        "p/m/",
+        "p/a//b",
+        {"providerID": "", "model": "m"},
+        {"providerID": "p", "model": ""},
+        {"providerID": "p", "model": "m", "variant": ""},
+        {"providerID": "p/x", "model": "m"},
+        {"providerID": "p", "model": "m#low"},
+        {"providerID": "p", "model": "m", "variant": "a/b"},
+        {"providerID": 1, "model": "m"},
+        {"providerID": "p", "model": 1},
+        {"providerID": "p", "model": "m", "variant": 1},
+        {"providerID": "p"},
+        {"model": "m"},
+    ],
+)
 def test_model_reference_past_bound_and_malformed(api, error, model):
     with pytest.raises(error) as raised:
         api.validate_bundle(variant("model", model, native=True))
@@ -374,54 +473,67 @@ def test_permission_whitespace_and_spelling_preserved(api):
     assert json.loads(api.export_native(data))["agents"]["ack-reviewer"]["permissions"] == rules
 
 
-@pytest.mark.parametrize("permissions", [
-    [None], [[]], ["*"], [1], [{}],
-    [{"action": "*", "resource": "*"}],
-    [{"action": "*", "effect": "deny"}],
-    [{"resource": "*", "effect": "deny"}],
-    [{"action": 1, "resource": "*", "effect": "deny"}],
-    [{"action": None, "resource": "*", "effect": "deny"}],
-    [{"action": {"*": True}, "resource": "*", "effect": "deny"}],
-    [{"action": "*", "resource": "", "effect": "deny"}],
-    [{"action": "*", "resource": None, "effect": "deny"}],
-    [{"action": "*", "resource": ["*"], "effect": "deny"}],
-    [{"action": "*", "resource": 5, "effect": "deny"}],
-    [{"action": "*", "resource": "*", "effect": 1}],
-    [{"action": "*", "resource": "*", "effect": None}],
-    [{"action": "*", "resource": "*", "effect": True}],
-    [{"action": "*", "resource": "*", "effect": "DENY"}],
-])
+@pytest.mark.parametrize(
+    "permissions",
+    [
+        [None],
+        [[]],
+        ["*"],
+        [1],
+        [{}],
+        [{"action": "*", "resource": "*"}],
+        [{"action": "*", "effect": "deny"}],
+        [{"resource": "*", "effect": "deny"}],
+        [{"action": 1, "resource": "*", "effect": "deny"}],
+        [{"action": None, "resource": "*", "effect": "deny"}],
+        [{"action": {"*": True}, "resource": "*", "effect": "deny"}],
+        [{"action": "*", "resource": "", "effect": "deny"}],
+        [{"action": "*", "resource": None, "effect": "deny"}],
+        [{"action": "*", "resource": ["*"], "effect": "deny"}],
+        [{"action": "*", "resource": 5, "effect": "deny"}],
+        [{"action": "*", "resource": "*", "effect": 1}],
+        [{"action": "*", "resource": "*", "effect": None}],
+        [{"action": "*", "resource": "*", "effect": True}],
+        [{"action": "*", "resource": "*", "effect": "DENY"}],
+    ],
+)
 def test_nested_permission_shape_negatives(api, error, permissions):
     with pytest.raises(error) as raised:
         api.validate_bundle(variant("permissions", permissions, native=True))
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("old,new", [
-    (b'"resource":"*"', b'"resource":"\\u0000"'),
-    (b'"resource":"*"', b'"resource":"\\ud800"'),
-    (b'"action":"*"', b'"action":"\\u0000"'),
-    (b'"action":"*"', b'"action":"\\udfff"'),
-    (b'"effect":"deny"', b'"effect":"deny","effect":"allow"'),
-])
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        (b'"resource":"*"', b'"resource":"\\u0000"'),
+        (b'"resource":"*"', b'"resource":"\\ud800"'),
+        (b'"action":"*"', b'"action":"\\u0000"'),
+        (b'"action":"*"', b'"action":"\\udfff"'),
+        (b'"effect":"deny"', b'"effect":"deny","effect":"allow"'),
+    ],
+)
 def test_permission_strings_and_duplicate_keys_rejected(api, error, old, new):
     with pytest.raises(error) as raised:
         api.validate_bundle(GOLDEN.replace(old, new))
     assert raised.value.code == "INVALID_INPUT"
 
 
-@pytest.mark.parametrize("payload,name,revision", [
-    (b"{}", "Example Reviewer", 1),
-    (b'{"agents":{}}', "Example Reviewer", 1),
-    (b'{"agents":[]}', "Example Reviewer", 1),
-    (NATIVE.replace(b"ack-reviewer", b"bad-id"), "Example Reviewer", 1),
-    (NATIVE, "", 1),
-    (NATIVE, "   ", 1),
-    (NATIVE, "a" * 129, 1),
-    (NATIVE, "Example Reviewer", 0),
-    (NATIVE, "Example Reviewer", True),
-    (NATIVE, "Example Reviewer", 2147483648),
-])
+@pytest.mark.parametrize(
+    "payload,name,revision",
+    [
+        (b"{}", "Example Reviewer", 1),
+        (b'{"agents":{}}', "Example Reviewer", 1),
+        (b'{"agents":[]}', "Example Reviewer", 1),
+        (NATIVE.replace(b"ack-reviewer", b"bad-id"), "Example Reviewer", 1),
+        (NATIVE, "", 1),
+        (NATIVE, "   ", 1),
+        (NATIVE, "a" * 129, 1),
+        (NATIVE, "Example Reviewer", 0),
+        (NATIVE, "Example Reviewer", True),
+        (NATIVE, "Example Reviewer", 2147483648),
+    ],
+)
 def test_import_native_invalid_arguments_and_root(api, error, payload, name, revision):
     with pytest.raises(error) as raised:
         api.import_native(payload, name=name, revision=revision)
@@ -462,14 +574,24 @@ def test_definition_references_are_isolated_and_reject_bindings(api, error):
         assert "sentinel-not-a-secret" not in str(raised.value)
 
 
-@pytest.mark.parametrize("args", [
-    ("list",),
-    ("list", "--after-id", "ack-sentinel", "--after-revision", "1"),
-    ("export-bundle", "--id", "ack-reviewer", "--revision", "1"),
-    ("export-native", "--id", "ack-reviewer", "--revision", "1"),
-    ("import-bundle", str(FIXTURES / "bundle-v1.json")),
-    ("import-native", "--name", "Example Reviewer", "--revision", "1", str(FIXTURES / "opencode-v2.json")),
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("list",),
+        ("list", "--after-id", "ack-sentinel", "--after-revision", "1"),
+        ("export-bundle", "--id", "ack-reviewer", "--revision", "1"),
+        ("export-native", "--id", "ack-reviewer", "--revision", "1"),
+        ("import-bundle", str(FIXTURES / "bundle-v1.json")),
+        (
+            "import-native",
+            "--name",
+            "Example Reviewer",
+            "--revision",
+            "1",
+            str(FIXTURES / "opencode-v2.json"),
+        ),
+    ],
+)
 def test_cli_store_commands_require_runtime_configuration(args):
     # Database-free: missing AICOMPOSEKIT_DATABASE_URL produces sanitized STORAGE_ERROR.
     result = cli(*args)
@@ -498,21 +620,34 @@ def test_cli_validation_ignores_database_environment():
     env.pop("AICOMPOSEKIT_MIGRATION_URL", None)
     result = subprocess.run(
         [sys.executable, "-m", "ai_compose_kit", "validate", str(FIXTURES / "bundle-v1.json")],
-        cwd=ROOT, env=env, capture_output=True, timeout=15, check=False,
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        timeout=15,
+        check=False,
     )
     assert result.returncode == 0
     assert json.loads(result.stdout) == {"status": "validated"}
     assert result.stderr == b""
 
 
-@pytest.mark.parametrize("args", [
-    ("list", "--limit", "9" * 5000),
-    ("list", "--after-id", "ack-reviewer", "--after-revision", "9" * 5000),
-    ("import-native", "--name", "Example Reviewer", "--revision", "9" * 5000,
-     str(FIXTURES / "opencode-v2.json")),
-    ("export-bundle", "--id", "ack-reviewer", "--revision", "9" * 5000),
-    ("export-native", "--id", "ack-reviewer", "--revision", "-" + "9" * 5000),
-])
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("list", "--limit", "9" * 5000),
+        ("list", "--after-id", "ack-reviewer", "--after-revision", "9" * 5000),
+        (
+            "import-native",
+            "--name",
+            "Example Reviewer",
+            "--revision",
+            "9" * 5000,
+            str(FIXTURES / "opencode-v2.json"),
+        ),
+        ("export-bundle", "--id", "ack-reviewer", "--revision", "9" * 5000),
+        ("export-native", "--id", "ack-reviewer", "--revision", "-" + "9" * 5000),
+    ],
+)
 def test_cli_overlong_integer_conversion_is_sanitized(args, monkeypatch):
     # F16-CP6-R01: exercise the actual process parser with Python's default digit limit.
     monkeypatch.setenv("PYTHONINTMAXSTRDIGITS", "4300")
