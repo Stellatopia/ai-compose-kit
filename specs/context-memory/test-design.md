@@ -9,7 +9,7 @@ Status: candidate protected test baseline for [the specification](spec.md). Not 
 
 ## Expected state before Design Ready approval
 
-Every `test_c*` and `test_m*` case is a behavior Red: `NotImplementedError` on the named seam (`context.NOT_IMPLEMENTED`, `memory.NOT_IMPLEMENTED`). The two `test_oracle_*` guards are Green: the fixture's sizes are exact UTF-8 byte counts (B is 4 bytes and 2 codepoints), and both seams raise with their named marker. There are no import, collection or fixture errors.
+On the baseline branch `6d9e547` every `test_c*` and `test_m*` case is a behavior Red: `NotImplementedError` on the named seam. On the implementation branch the seam guard is retired and every other oracle is expected Green. The fixture guard (`test_oracle_fixture_sizes_are_exact_utf8_bytes`) is Green on both.
 
 **Not executed on the cloud node** (CI-only restriction) and the repository workflow does not trigger for this branch: this expectation is not an observed result and none is claimed.
 

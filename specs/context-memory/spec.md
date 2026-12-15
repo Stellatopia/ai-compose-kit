@@ -1,6 +1,6 @@
 # Context and session memory
 
-Status: proposed living specification; candidate contract from [Work Package E](https://github.com/Stellatopia/ai-compose-kit/issues/25#issuecomment-7695597057), the [coding handoff](https://github.com/Stellatopia/ai-compose-kit/issues/2#issuecomment-7709560668) and the [Owner resolution](https://github.com/Stellatopia/ai-compose-kit/issues/2#issuecomment-7709912876). Requirements: [AI-F31](https://github.com/Stellatopia/ai-compose-kit/issues/25), [AI-F32](https://github.com/Stellatopia/ai-compose-kit/issues/26), [AI-F34](https://github.com/Stellatopia/ai-compose-kit/issues/28), [AI-F35](https://github.com/Stellatopia/ai-compose-kit/issues/29). Implementation authorization takes effect only after applicable Design Ready approval. Python library only in this slice; no CLI, no knowledge base, no network.
+Status: candidate specification under Owner-authorized isolated implementation (no formal approval yet); candidate contract from [Work Package E](https://github.com/Stellatopia/ai-compose-kit/issues/25#issuecomment-7695597057), the [coding handoff](https://github.com/Stellatopia/ai-compose-kit/issues/2#issuecomment-7709560668) and the [Owner resolution](https://github.com/Stellatopia/ai-compose-kit/issues/2#issuecomment-7709912876). Requirements: [AI-F31](https://github.com/Stellatopia/ai-compose-kit/issues/25), [AI-F32](https://github.com/Stellatopia/ai-compose-kit/issues/26), [AI-F34](https://github.com/Stellatopia/ai-compose-kit/issues/28), [AI-F35](https://github.com/Stellatopia/ai-compose-kit/issues/29). Implementation authorization takes effect only after applicable Design Ready approval. Python library only in this slice; no CLI, no knowledge base, no network.
 
 ## Part 1 — Context assembly (F31)
 
@@ -16,7 +16,7 @@ The caller supplies authorized items. There is no implicit knowledge base, netwo
 
 ### C-03 — Selection
 
-Items are visited in order. For each item: if an overrun has already happened, the item is dropped with reason `BUDGET`; else if it is unauthorized, it is dropped with reason `UNAUTHORIZED` and its text is not exposed; else if `used + size <= budget` it is selected and `used` advances; else it is dropped with reason `BUDGET` and the overrun is recorded. No item is ever truncated or rewritten. A selected item is returned exactly as supplied, so its id, order and source identity — including its version — are preserved.
+Items are visited in order. For each item: if an overrun has already happened, the item is dropped with reason `BUDGET` and nothing about it is evaluated further — not its budget fit and not its authority; else if it is unauthorized, it is dropped with reason `UNAUTHORIZED` and its text is not exposed; else if `used + size <= budget` it is selected and `used` advances; else it is dropped with reason `BUDGET` and the overrun is recorded. Before selection, every item is validated for shape and a unique id, so a malformed item is refused even after an overrun. No item is ever truncated or rewritten. A selected item is returned exactly as supplied, so its id, order and source identity — including its version — are preserved.
 
 ### C-04 — Result
 

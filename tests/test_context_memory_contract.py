@@ -1,12 +1,11 @@
-"""Context assembly and session memory protected baseline candidate (Work Package E).
+"""Context assembly and session memory protected baseline (Work Package E).
 
 Every oracle is literal and independently fixed from the fixture file and the test
-design. The seams raise ``NotImplementedError`` carrying a named marker, so before
-implementation every case is a behavior Red, never an import or fixture error.
+design. On the implementation branch the former named rejecting seams are replaced by
+the implementation; every oracle is unchanged.
 """
 
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -45,13 +44,6 @@ def test_oracle_fixture_sizes_are_exact_utf8_bytes():
         "sizes_utf8_bytes"
     ]
     assert B["text"].encode("utf-8") == "四x".encode() and len(B["text"]) == 2  # bytes differ from codepoints
-
-
-def test_oracle_seams_are_named_rejecting_seams():
-    with pytest.raises(NotImplementedError, match=re.escape(context.NOT_IMPLEMENTED)):
-        context.assemble_context([], authorized_sources=[], budget=0)
-    with pytest.raises(NotImplementedError, match=re.escape(memory.NOT_IMPLEMENTED)):
-        memory.SessionMemory(1, 1, 1, lambda: 0.0)
 
 
 # --- C-03 selection: literal prefix oracles -------------------------------
