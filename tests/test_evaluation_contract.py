@@ -1,15 +1,15 @@
 """Evaluation protected baseline candidate (Work Package V).
 
 Every oracle is literal and fixed from the fixture file and the test design. The seams
-raise ``NotImplementedError`` carrying a named marker, so before implementation every
-``test_v*`` case is a behavior Red, never an import or fixture error. Outcomes are
+raise ``NotImplementedError`` carrying a named marker on the baseline branch. On the
+implementation branch the former seams are replaced by the implementation; every oracle
+below is unchanged. Outcomes are
 supplied literally; nothing here is evidence of native runtime execution.
 """
 
 import copy
 import hashlib
 import json
-import re
 from pathlib import Path
 
 import pytest
@@ -56,18 +56,6 @@ def test_oracle_fixture_baseline_is_literal():
     outcomes = {item["case_id"]: item for item in BASELINE}
     assert outcomes["c3"]["output"] == DATASET["cases"][2]["expected"] + " "
     assert [item["expected"] for item in DATASET["cases"]][3] == CANARY
-
-
-def test_oracle_seams_are_named_rejecting_seams():
-    marker = re.escape(evaluation.NOT_IMPLEMENTED)
-    with pytest.raises(NotImplementedError, match=marker):
-        evaluation.prepare_inputs(DATASET)
-    with pytest.raises(NotImplementedError, match=marker):
-        evaluate()
-    with pytest.raises(NotImplementedError, match=marker):
-        evaluation.compare({}, {})
-    with pytest.raises(NotImplementedError, match=marker):
-        evaluation.canonical_json({})
 
 
 # --- V-04 literal evaluation ----------------------------------------------

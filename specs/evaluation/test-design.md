@@ -9,7 +9,7 @@ Status: candidate protected test baseline for [the specification](spec.md). Not 
 
 ## Expected state before Design Ready approval
 
-Every `test_v*` case is a behavior Red (`NotImplementedError: evaluation is not implemented` on the named seam). The `test_oracle_*` guards are Green. Not executed on the cloud node (CI-only; the repository workflow does not trigger for this branch) — an expectation, not an observed result.
+On the baseline branch `e468f2de` every `test_v*` case is a behavior Red (`NotImplementedError` on the named seam). On the implementation branch the seam guard is retired and every other oracle is expected Green. The fixture guard is Green on both. Not executed on the cloud node (CI-only; the repository workflow does not trigger for this branch) — an expectation, not an observed result.
 
 ## Cases
 
