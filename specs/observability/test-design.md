@@ -9,7 +9,7 @@ Status: candidate protected test baseline for [the specification](spec.md). Not 
 
 ## Expected state before Design Ready approval
 
-Every `test_o*` case is a behavior Red (`NotImplementedError: trace store is not implemented` on the named seam). The `test_oracle_*` guards are Green: the fixture's digests are 64 lowercase hex characters and the seam raises its marker. Not executed on the cloud node (CI-only; the repository workflow does not trigger for this branch) — an expectation, not an observed result.
+On the baseline branch `586ae687` every `test_o*` case is a behavior Red (`NotImplementedError` on the named seam). On the implementation branch the seam guard is retired and every other oracle is expected Green. The fixture guard (64 lowercase hex digests) is Green on both. Not executed on the cloud node (CI-only; the repository workflow does not trigger for this branch) — an expectation, not an observed result.
 
 ## Cases
 

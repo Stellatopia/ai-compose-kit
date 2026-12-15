@@ -1,8 +1,8 @@
 """Observability protected baseline candidate (Work Package T).
 
 Every oracle is literal and fixed from the fixture file and the test design. The seam
-raises ``NotImplementedError`` carrying a named marker, so before implementation every
-``test_o*`` case is a behavior Red, never an import or fixture error. The events are a
+raises ``NotImplementedError`` carrying a named marker on the baseline branch. On the implementation branch the former seam is
+replaced by the implementation; every oracle below is unchanged. The events are a
 synthetic fixture and are not evidence of native correlation.
 """
 
@@ -54,11 +54,6 @@ def altered(event, **patch):
 def test_oracle_fixture_digests_are_canonical_sha256_hex():
     for event in (ROOT, MODEL, TOOL):
         assert re.fullmatch(r"[0-9a-f]{64}", event["definition_digest"])
-
-
-def test_oracle_seam_is_a_named_rejecting_seam():
-    with pytest.raises(NotImplementedError, match=re.escape(telemetry.NOT_IMPLEMENTED)):
-        telemetry.TraceStore(SCOPE)
 
 
 # --- O-04/O-05 ingest, query, summary --------------------------------------
