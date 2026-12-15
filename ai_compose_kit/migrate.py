@@ -96,12 +96,8 @@ def apply(conninfo: str, migrations_dir: Path | None = None) -> list[str]:
     try:
         with managed_connection(conninfo) as conn:
             begin_bounded_transaction(conn)
-            schema_exists = conn.execute(
-                "SELECT to_regnamespace(%s) IS NOT NULL", (SCHEMA,)
-            ).fetchone()[0]
-            ledger_exists = conn.execute(
-                "SELECT to_regclass(%s) IS NOT NULL", (LEDGER_TABLE,)
-            ).fetchone()[0]
+            schema_exists = conn.execute("SELECT to_regnamespace(%s) IS NOT NULL", (SCHEMA,)).fetchone()[0]
+            ledger_exists = conn.execute("SELECT to_regclass(%s) IS NOT NULL", (LEDGER_TABLE,)).fetchone()[0]
 
             if not schema_exists:
                 conn.execute("CREATE SCHEMA ai_compose_kit")
