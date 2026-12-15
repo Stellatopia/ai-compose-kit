@@ -1,0 +1,190 @@
+{
+  "description": "Literal AI-F54 manifests. Cases follow the AI-F53 dataset shape so an inference input never carries ground truth. Digests are SHA-256 over canonical JSON (sorted keys, compact separators, LF) of the cases array in recorded order.",
+  "manifest": {
+    "schema_version": 1,
+    "dataset": {
+      "dataset_id": "tech-review-001",
+      "revision": 1,
+      "cases": [
+        {
+          "case_id": "c1",
+          "input": "Return OK",
+          "expected": "OK"
+        },
+        {
+          "case_id": "c2",
+          "input": "Return READY",
+          "expected": "READY"
+        },
+        {
+          "case_id": "c3",
+          "input": "Return DONE",
+          "expected": "DONE"
+        },
+        {
+          "case_id": "c4",
+          "input": "Return the GT-CANARY-7781 marker",
+          "expected": "GT-CANARY-7781"
+        },
+        {
+          "case_id": "c5",
+          "input": "Répéter",
+          "expected": "répéter"
+        }
+      ]
+    },
+    "splits": {
+      "train": [
+        "c1",
+        "c2",
+        "c5"
+      ],
+      "eval": [
+        "c3",
+        "c4"
+      ]
+    },
+    "digest": {
+      "algorithm": "sha256",
+      "cases_sha256": "3e6f69fda1538c0b6461b0a95e5bed0212a45327e8c9c79a6dfd3131d0a3d6b0"
+    }
+  },
+  "v2": {
+    "schema_version": 1,
+    "dataset": {
+      "dataset_id": "tech-review-001",
+      "revision": 2,
+      "cases": [
+        {
+          "case_id": "c1",
+          "input": "Return OK",
+          "expected": "OK"
+        },
+        {
+          "case_id": "c2",
+          "input": "Return READY",
+          "expected": "READY"
+        },
+        {
+          "case_id": "c3",
+          "input": "Return DONE",
+          "expected": "DONE"
+        },
+        {
+          "case_id": "c4",
+          "input": "Return the GT-CANARY-7781 marker",
+          "expected": "GT-CANARY-7781"
+        },
+        {
+          "case_id": "c5",
+          "input": "Répéter",
+          "expected": "répéter"
+        },
+        {
+          "case_id": "c6",
+          "input": "Return SIX",
+          "expected": "SIX"
+        }
+      ]
+    },
+    "splits": {
+      "train": [
+        "c1",
+        "c2",
+        "c5",
+        "c6"
+      ],
+      "eval": [
+        "c3",
+        "c4"
+      ]
+    },
+    "digest": {
+      "algorithm": "sha256",
+      "cases_sha256": "cf33a01458b4a1b8eef21f66023c2519f6342f59f145589ed9b68680371ba5e6"
+    }
+  },
+  "v2_same_cases": {
+    "schema_version": 1,
+    "dataset": {
+      "dataset_id": "tech-review-001",
+      "revision": 2,
+      "cases": [
+        {
+          "case_id": "c1",
+          "input": "Return OK",
+          "expected": "OK"
+        },
+        {
+          "case_id": "c2",
+          "input": "Return READY",
+          "expected": "READY"
+        },
+        {
+          "case_id": "c3",
+          "input": "Return DONE",
+          "expected": "DONE"
+        },
+        {
+          "case_id": "c4",
+          "input": "Return the GT-CANARY-7781 marker",
+          "expected": "GT-CANARY-7781"
+        },
+        {
+          "case_id": "c5",
+          "input": "Répéter",
+          "expected": "répéter"
+        }
+      ]
+    },
+    "splits": {
+      "train": [
+        "c1",
+        "c2",
+        "c5"
+      ],
+      "eval": [
+        "c3",
+        "c4"
+      ]
+    },
+    "digest": {
+      "algorithm": "sha256",
+      "cases_sha256": "3e6f69fda1538c0b6461b0a95e5bed0212a45327e8c9c79a6dfd3131d0a3d6b0"
+    }
+  },
+  "expected": {
+    "inference_view_eval": [
+      {
+        "case_id": "c3",
+        "input": "Return DONE"
+      },
+      {
+        "case_id": "c4",
+        "input": "Return the GT-CANARY-7781 marker"
+      }
+    ],
+    "succession": {
+      "dataset_id": "tech-review-001",
+      "from_revision": 1,
+      "to_revision": 2,
+      "cases_identical": false,
+      "added": [
+        "c6"
+      ],
+      "removed": [],
+      "changed_splits": [
+        "train"
+      ]
+    },
+    "succession_same_cases": {
+      "dataset_id": "tech-review-001",
+      "from_revision": 1,
+      "to_revision": 2,
+      "cases_identical": true,
+      "added": [],
+      "removed": [],
+      "changed_splits": []
+    }
+  }
+}

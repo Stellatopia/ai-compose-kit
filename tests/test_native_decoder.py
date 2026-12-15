@@ -17,7 +17,9 @@ PROBE = ROOT / "specs" / "agent-definition" / "probes" / "opencode-v2-decode.ts"
 def git(checkout, *args):
     result = subprocess.run(
         ["git", "-C", str(checkout), *args],
-        capture_output=True, check=True, timeout=15,
+        capture_output=True,
+        check=True,
+        timeout=15,
     )
     return result.stdout
 
@@ -41,9 +43,7 @@ def verify_staged_source(checkout, staging):
         blob = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         assert blob == sha
     assert expected_paths
-    assert {
-        p.relative_to(staging) for p in (staging / "src").rglob("*") if p.is_file()
-    } == expected_paths
+    assert {p.relative_to(staging) for p in (staging / "src").rglob("*") if p.is_file()} == expected_paths
 
 
 def resolve_pinned_bun(staging):
@@ -76,29 +76,31 @@ def build_product_export_cases(definition):
         raw_bundle = encode(bundle_obj)
         validated = definition.validate_bundle(raw_bundle)
         exported_bytes = definition.export_native(validated)
-        expected_native_bytes = encode(
-            {"agents": {bundle_obj["definition_id"]: bundle_obj["native_config"]}}
-        )
+        expected_native_bytes = encode({"agents": {bundle_obj["definition_id"]: bundle_obj["native_config"]}})
         assert exported_bytes == expected_native_bytes
         exported_doc = json.loads(exported_bytes)
         if expected_raw_model is not None:
             assert exported_doc["agents"][bundle_obj["definition_id"]]["model"] == expected_raw_model
-        cases.append({
-            "name": name,
-            "id": bundle_obj["definition_id"],
-            "exported": exported_doc,
-            "expected": expected_oracle,
-        })
+        cases.append(
+            {
+                "name": name,
+                "id": bundle_obj["definition_id"],
+                "exported": exported_doc,
+                "expected": expected_oracle,
+            }
+        )
 
     # 1. Exact baseline fixture export (also verify direct GOLDEN export equality).
     direct_export = definition.export_native(GOLDEN)
     assert direct_export == encode(json.loads(NATIVE))
-    cases.append({
-        "name": "baseline-fixture",
-        "id": "ack-reviewer",
-        "exported": json.loads(direct_export),
-        "expected": base_oracle,
-    })
+    cases.append(
+        {
+            "name": "baseline-fixture",
+            "id": "ack-reviewer",
+            "exported": json.loads(direct_export),
+            "expected": base_oracle,
+        }
+    )
 
     # 2. Short model with nested path and #variant (raw export stays short; upstream normalizes).
     short_variant = json.loads(BUNDLE)
@@ -195,17 +197,19 @@ def build_product_export_cases(definition):
     imported = definition.import_native(encode(empty_native_doc), name="Empty Permissions", revision=2)
     exported_empty = definition.export_native(imported)
     assert exported_empty == encode(empty_native_doc)
-    cases.append({
-        "name": "empty-permissions-via-import-native",
-        "id": "ack-empty-perms",
-        "exported": json.loads(exported_empty),
-        "expected": {
-            **base_oracle,
-            "permissions": [],
-            "disabled": False,
-            "hidden": True,
-        },
-    })
+    cases.append(
+        {
+            "name": "empty-permissions-via-import-native",
+            "id": "ack-empty-perms",
+            "exported": json.loads(exported_empty),
+            "expected": {
+                **base_oracle,
+                "permissions": [],
+                "disabled": False,
+                "hidden": True,
+            },
+        }
+    )
 
     return cases
 
@@ -236,8 +240,12 @@ def test_product_exports_decode_with_pinned_upstream(tmp_path):
         "CI": "1",
     }
     version = subprocess.run(
-        [bun, "--version"], env=env, cwd=staging,
-        capture_output=True, check=True, timeout=10,
+        [bun, "--version"],
+        env=env,
+        cwd=staging,
+        capture_output=True,
+        check=True,
+        timeout=10,
     )
     assert version.stdout.decode().strip() == "1.4.4"
 
@@ -256,9 +264,15 @@ def test_product_exports_decode_with_pinned_upstream(tmp_path):
     try:
         result = subprocess.run(
             [bun, "run", "--no-install", str(script), "--cases", str(manifest_file)],
-            env=env, cwd=staging, capture_output=True, timeout=30, check=False,
+            env=env,
+            cwd=staging,
+            capture_output=True,
+            timeout=30,
+            check=False,
         )
-        assert result.returncode == 0, "Pinned upstream decoder failed: " + result.stderr.decode(errors="replace")
+        assert result.returncode == 0, "Pinned upstream decoder failed: " + result.stderr.decode(
+            errors="replace"
+        )
         expected_summary = (
             f"PASS: {len(cases)} product-export decoded-value cases; "
             "9 malformed-field negative controls; 1 invalid-color non-equivalence control"
