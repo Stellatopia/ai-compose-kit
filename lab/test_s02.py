@@ -97,7 +97,7 @@ class InvokeTest(unittest.TestCase):
                     "R",
                     kw.get("tool_id", "tool.read"),
                     kw.get("version", 1),
-                    kw.get("args", kw.get("args", {"query": "abc"})),
+                    kw.get("args", {"query": "abc"}),
                     (lambda q, calls=calls: calls.append(q)),
                     FakeTrace(),
                 )

@@ -44,7 +44,7 @@ def invoke(client, run_id, tool_id, version, args, lookup, trace):
     started = time.monotonic()
     tool_ms = 0.0
     status, error, result = "ok", None, None
-    digest = hashlib.sha256(("{}:{}".format(tool_id, version)).encode("ascii", "replace")).hexdigest()
+    digest = hashlib.sha256((f"{tool_id}:{version}").encode("ascii", "replace")).hexdigest()
 
     def fail(code):
         raise ToolInvokeError(code)
