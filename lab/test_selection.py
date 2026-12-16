@@ -1,5 +1,6 @@
-import unittest
 import json
+import unittest
+
 from s01 import selection
 
 
@@ -10,11 +11,11 @@ class Select(unittest.TestCase):
         self.assertEqual(selection(json.dumps(d), [row]), d)
         self.assertIsNone(selection(json.dumps(d), []))
         for change in [
-            dict(version=True),
-            dict(version=2),
-            dict(id="tool.other"),
-            dict(args={"shell": "x"}),
-            dict(extra=0),
+            {"version": True},
+            {"version": 2},
+            {"id": "tool.other"},
+            {"args": {"shell": "x"}},
+            {"extra": 0},
         ]:
             self.assertIsNone(selection(json.dumps({**d, **change}), [row]))
         self.assertIsNone(selection("null", [row]))

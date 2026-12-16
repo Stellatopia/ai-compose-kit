@@ -6,6 +6,7 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 from threading import Thread
+
 from client import Client
 from s01 import discover
 
@@ -26,8 +27,8 @@ def fixture():
     with tempfile.TemporaryDirectory() as tmp, serve(Path(tmp) / "demo.db") as server:
         admin = server.registry
         capability = admin.enroll("guest")
-        admin.publish(dict(id="tool.read", type="lookup", attributes={"max_length": 32}), 0)
-        admin.publish(dict(id="tool.other", type="lookup", attributes={"max_length": 8}), 0)
+        admin.publish({"id": "tool.read", "type": "lookup", "attributes": {"max_length": 32}}, 0)
+        admin.publish({"id": "tool.other", "type": "lookup", "attributes": {"max_length": 8}}, 0)
         for action in ["read", "invoke"]:
             admin.grant("guest", "tool.read", action)
         thread = Thread(target=server.serve_forever, args=(0.02,))
@@ -35,7 +36,7 @@ def fixture():
         try:
             client = Client(server.server_port, capability)
             rows = discover(client, "lookup", MANIFEST, ["skill.map"])
-            assert rows == [dict(id="tool.read", version=1)]
+            assert rows == [{"id": "tool.read", "version": 1}]
             yield admin, client, rows
         finally:
             server.shutdown()

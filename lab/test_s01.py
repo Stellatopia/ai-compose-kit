@@ -1,6 +1,7 @@
 import json
 import unittest
-import s01  # noqa: E402
+
+import s01
 
 MANIFEST = json.dumps(
     {

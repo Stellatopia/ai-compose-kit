@@ -1,6 +1,9 @@
 """S01: trusted discovery of eligible tools, bound to an authenticated subject."""
 
+from http.client import HTTPException
+
 from ai_compose_kit.composition import select_tools, validate_manifest
+from ai_compose_kit.errors import DefinitionError
 
 
 def _listed(page, kind):
@@ -25,7 +28,7 @@ def discover(client, kind, manifest_bytes, skills):
         manifest = validate_manifest(manifest_bytes)
         wanted = select_tools(manifest, list(skills))
         listed = _listed(client.list_tools(kind), kind)
-    except Exception:
+    except (DefinitionError, ValueError, OSError, HTTPException, KeyError, TypeError):
         return []
     rows = []
     for tool_id in wanted:
@@ -33,8 +36,8 @@ def discover(client, kind, manifest_bytes, skills):
             continue
         try:
             allowed = client.authorize(tool_id, listed[tool_id])
-        except Exception:
-            continue
+        except (DefinitionError, ValueError, OSError, HTTPException, KeyError, TypeError):
+            return []
         if allowed is True:
             rows.append({"id": tool_id, "version": listed[tool_id]})
     return rows

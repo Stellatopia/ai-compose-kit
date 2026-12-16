@@ -10,3 +10,13 @@ data, checked against the actual permitted catalog and rechecked at execution.
 
 From this checkout with db alongside, PYTHONPATH=. python3.12 -m unittest discover -s lab -v
 and PYTHONPATH=. python3.12 lab/bridge.py for real loopback discovery.
+
+Run PYTHONPATH=. python3.12 lab/buddy.py. Read the candidate page and run ID from
+stdout, provide a single JSON selection line on stdin (or null). The run ID is assigned
+by the trusted caller. The model never receives database access, credentials or a shell.
+The operator fixture launches a private loopback Registry instance and a synthetic local
+map. Discovery, fresh authorization, strict per-tool argument limits and current revision
+are checked before the read-only lookup. The receipt holds the selection, call count and
+closed events. The trace store is in-memory and the fixture uses one synthetic scope.
+The controlled live test uses a separate Mac launcher and a single natural-language
+question. One eligible tool does not establish multi-tool ranking quality.
