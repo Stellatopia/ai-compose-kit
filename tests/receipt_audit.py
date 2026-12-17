@@ -38,6 +38,11 @@ def audit(result):
     decisions = result["decisions"]
     if not len(events) == len(records) == trace["executions"] == len(decisions):
         raise ValueError("execution count mismatch")
+    models = trace["models"]
+    if len(models) != trace["requested"] or len(models) < len(events):
+        raise ValueError("model count mismatch")
+    prior_end = 0
+    prior = None
     report = []
     last = "fresh"
     for expected_id, (event, record, decision) in enumerate(zip(events, records, decisions, strict=True), 1):
@@ -57,10 +62,32 @@ def audit(result):
             or not valid_window(action, "" if record["cursor"] is None else record["cursor"], record["limit"])
         ):
             raise ValueError("execution evidence mismatch")
+        model = models[expected_id - 1]
+        start, end, first = model["start"], model["end"], model["first_ms"]
+        changed = (
+            []
+            if prior is None
+            else [k for k in ("region", "sku", "limit", "cursor") if prior[k] != record[k]]
+        )
+        if (
+            model["model_step"] != expected_id
+            or any(type(x) is not int for x in (start, end, event["at"], event["previous_ms"]))
+            or not ordered_span(prior_end, start, end, event["at"] - event["previous_ms"])
+            or (first is not None and (type(first) is not int or not 0 <= first <= end - start))
+            or not safe_change(action, changed)
+        ):
+            raise ValueError("invalid model span or parameter delta")
+        prior_end = event["at"]
+        prior = record
         last = feedback
         report.append(
             {
                 "call_id": expected_id,
+                "run_id": trace["run_id"],
+                "model_step": expected_id,
+                "model_ms": end - start,
+                "first_ms": first,
+                "changed": changed,
                 "action": action,
                 "feedback": feedback,
                 "elapsed_ms": event["previous_ms"],
@@ -91,4 +118,20 @@ def valid_stop(stop, hit, last):
         return hit is True and last == "done"
     if stop == "invalid" or stop == "revoked" or stop == "stale" or stop == "cancelled":
         return hit is False and last != "done"
+    return False
+
+
+def ordered_span(previous_end, start, end, execution):
+    return previous_end <= start <= end <= execution
+
+
+def safe_change(action, changed):
+    if action == "START":
+        return len(changed) == 0
+    if action == "SHRINK":
+        return len(changed) == 1 and all(name == "limit" for name in changed)
+    if action == "NEXT":
+        return len(changed) == 1 and all(name == "cursor" for name in changed)
+    if action == "ALTERNATE":
+        return len(changed) == 1 and all(name == "sku" for name in changed)
     return False
