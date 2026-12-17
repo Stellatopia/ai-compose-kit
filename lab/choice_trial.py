@@ -1,0 +1,89 @@
+"""#78 Explicit opt-in evaluation with synthetic tools. Never pass the oracle to the model."""
+
+import json
+from time import monotonic
+from uuid import uuid4
+
+from buddy import Run
+from s01 import CONTRACTS
+from s02 import ToolInvokeError
+
+CAPABILITIES = {
+    "inventory.lookup": "物料当前可分配数量，不含价格或历史。",
+    "ticket.lookup": "工单当前状态，包括是否已办结，不含历史、耗时或人员。",
+}
+
+
+def single_input(expected, properties, required, closed):
+    return closed is True and properties == [expected] and required == [expected]
+
+
+def valid_abstention(literal, selected, executions, error):
+    return literal == "null" and selected is False and executions == 0 and error is False
+
+
+def prompt(question, tools):
+    """Render only the caller's already scoped inventory/ticket definitions."""
+    seen = set()
+    for item in tools:
+        name = item["id"]
+        if name not in CAPABILITIES or name in seen:
+            raise ValueError("unsupported or ambiguous tool")
+        seen.add(name)
+        kind, key = CONTRACTS[name]
+        schema = item["input_schema"]
+        if (
+            item["type"] != kind
+            or type(item["version"]) is not int
+            or item["version"] < 1
+            or schema.get("type") != "object"
+            or not single_input(
+                key,
+                list(schema.get("properties", {})),
+                schema.get("required"),
+                schema.get("additionalProperties") is False,
+            )
+            or schema["properties"][key] != {"type": "string"}
+        ):
+            raise ValueError("incompatible tool")
+    catalog = [dict(item, provides=CAPABILITIES[item["id"]]) for item in sorted(tools, key=lambda t: t["id"])]
+    return (
+        '按用户所问属性选择一个可用工具，输出 {"id":工具ID,"version":版本整数,"args":参数对象}。'
+        "工具只有 provides 列出的能力。编号匹配但属性不支持时只输出 null。不要解释。\n"
+        + json.dumps(catalog, ensure_ascii=False, sort_keys=True)
+        + "\n问题："
+        + question
+    )
+
+
+def trial(question, tools, infer, client, adapter, expected):
+    """Measure the actual synthetic call before comparison with expected output."""
+    rows = [{"id": t["id"], "version": t["version"]} for t in tools]
+    request = prompt(question, tools)
+    start = monotonic()
+    raw = infer(request)
+    ms = round((monotonic() - start) * 1000)
+    run = Run(str(uuid4()))
+    invoked = []
+
+    def observed(name, version, args):
+        invoked.append({"id": name, "version": version, "args": dict(args)})
+        return adapter(name, version, args)
+
+    try:
+        run.execute(raw, rows, client, observed)
+    except ToolInvokeError:
+        pass
+    receipt = run.receipt()
+    calls = receipt["executions"]
+    error = receipt["events"][0]["error"]
+    literal = raw.strip(" \t\n\r") if type(raw) is str else ""
+    if valid_abstention(literal, run.chosen is not None, calls, error is not None):
+        verdict = "abstain" if expected is None else "false_refusal"
+    elif run.chosen is None:
+        verdict = "invalid"
+    elif error or calls != 1 or len(invoked) != 1:
+        verdict = "blocked"
+    else:
+        verdict = "match" if invoked[0] == expected else "wrong_choice"
+    return {"verdict": verdict, "raw": raw, "calls": calls, "error": error, "ms": ms}
