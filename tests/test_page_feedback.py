@@ -4,8 +4,8 @@ On too_large strictly reduce a positive limit on the same page. On ok follow
 the exact next cursor at unchanged size. Stop on duplicate, denial, unknown,
 or exhausted budget. Reauthorize immediately before every actual read.
 """
-import pytest
 
+import pytest
 from page_feedback import read_pages
 
 
