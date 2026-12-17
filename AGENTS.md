@@ -11,3 +11,13 @@ Work within the approved repository, topic branch, tool/network/model budget and
 Product-specific verification includes capability contracts, session and conversation isolation, scoped delegation, budget/timeout/cancellation, external content trust, approved real model/tool calls, trace redaction and regression/evaluation, where applicable.
 
 Engineering Issues use one stable ID, one bilingual English and Simplified Chinese description, one hierarchy and one Project status. Sensitive cross-visibility relationships use approved private mappings. Apply the project's authorized GitHub governance and the shared publication policy.
+
+## Delivery within approved scope
+
+- **Outcome First** — Resolve the main delivery blocker. Evidence and analysis support a working result.
+- **Happy Path First** — Name the smallest useful success case. Reproduce bugs first. Preserve approvals, test-first baselines, safety, data integrity and core invariants throughout. Run the main flow early, then required boundary, failure and regression checks.
+- **Continuous Execution** — Implement, test and repair within authority. Respect existing stop rules, continue independent work and change course when retries yield no new evidence.
+- **Minimum Sufficient Solution** — Reuse existing capabilities. Defer unrelated optimization and speculative abstractions.
+- **Delivery Evidence** — Give the revision, reproducible steps, observed results and gaps. Local tests alone cannot establish business success or independent acceptance.
+
+For each dispatch, launch or continuation, include the outcome, runnable scenario, mandatory checks, deferrals, authorized actions and stop conditions. Carry applicable rules inline when context loading is disabled. Resume from verified progress.
