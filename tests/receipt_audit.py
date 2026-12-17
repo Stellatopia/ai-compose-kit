@@ -1,5 +1,7 @@
 """Reconcile #77 bounded read attempts with independent subprocess evidence."""
 
+import json
+
 from counted_pages import allowed_action
 
 
@@ -30,9 +32,55 @@ def same_execution(expected_run, actual_run, expected_id, actual_id):
     return expected_run == actual_run and expected_id == actual_id and expected_id > 0
 
 
+def valid_path(states):
+    return (
+        states == ["requested", "validated", "authorized", "executing", "ok"]
+        or states == ["requested", "validated", "denied"]
+        or states == ["requested", "rejected"]
+    )
+
+
+def safe_id(value):
+    return len(value) == 32 and all(ch in "0123456789abcdef" for ch in value)
+
+
+def _replay(trace):
+    """Replay just the bounded page fixture, without invoking a model or tool."""
+    from itertools import groupby
+
+    from ai_compose_kit.request_timeline import Timeline
+
+    if type(trace["run_id"]) is not str or not safe_id(trace["run_id"]):
+        raise ValueError("invalid trace identity")
+    models = trace["models"]
+    if not 1 <= len(models) <= 3:
+        raise ValueError("invalid model budget")
+    replay = Timeline()
+    groups = groupby(trace["events"], key=lambda event: event["model_step"])
+    for index, (model, (parent, steps)) in enumerate(zip(models, groups, strict=True), 1):
+        events = list(steps)
+        states = [event["state"] for event in events]
+        if parent != index or not valid_path(states) or (index < len(models) and states[-1] != "ok"):
+            raise ValueError("invalid read history")
+        first = model["first_ms"]
+        if first is not None and type(first) is not int:
+            raise ValueError("invalid token time")
+        replay.model(model["start"], model["end"], first=None if first is None else model["start"] + first)
+        for event in events:
+            replay.step(index, event["state"], event["at"])
+    # A JSON comparison also distinguishes booleans from integer identities.
+    expected = replay.export() | {"run_id": trace["run_id"]}
+    if json.dumps(expected, sort_keys=True) != json.dumps(trace, sort_keys=True):
+        raise ValueError("inconsistent read trace")
+
+
 def audit(result):
     """Return only safe execution metadata. Compare against host decisions, not counts alone."""
     trace = result["trace"]
+    try:
+        _replay(trace)
+    except (KeyError, TypeError, AttributeError):
+        raise ValueError("malformed read trace") from None
     records = result["receipts"]
     events = [e for e in trace["events"] if e.get("executed")]
     decisions = result["decisions"]
