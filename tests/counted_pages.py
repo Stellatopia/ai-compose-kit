@@ -25,7 +25,7 @@ def admit_read(authorized, cancelled, version_matches, fresh):
     return authorized is True and cancelled is False and version_matches is True and fresh is True
 
 
-def exercise(scenario, decide, *, gate=None, at=None, preflight=None):
+def exercise(scenario, decide, *, gate=None, at=None, preflight=None, streaming=False):
     """Synthetic trusted host. EU is fixed and only the empty fixture authorizes R88."""
     folder = Path(tempfile.mkdtemp(prefix="counted-pages-"))
     trace = Timeline()
@@ -44,8 +44,15 @@ def exercise(scenario, decide, *, gate=None, at=None, preflight=None):
         nonlocal step, stopped, action
         step += 1
         start = ms()
-        action = decide(feedback)
-        trace.model(start, ms())
+        first = None
+
+        def on_token():
+            nonlocal first
+            if first is None:
+                first = ms()
+
+        action = decide(feedback, on_token) if streaming else decide(feedback)
+        trace.model(start, ms(), first=first)
         trace.step(step, "requested", ms())
         if type(action) is not str or not allowed_action(feedback, action):
             trace.step(step, "rejected", ms())
