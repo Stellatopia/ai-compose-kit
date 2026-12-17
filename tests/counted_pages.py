@@ -31,6 +31,8 @@ def exercise(scenario, decide, *, gate=None, at=None):
     trace = Timeline()
     started = time.monotonic()
     step = 0
+    decisions = []
+    action = None
     feedback = "fresh"
     sku = "R77"
     stopped = None
@@ -39,7 +41,7 @@ def exercise(scenario, decide, *, gate=None, at=None):
         return int((time.monotonic() - started) * 1000)
 
     def propose(info):
-        nonlocal step, stopped
+        nonlocal step, stopped, action
         step += 1
         start = ms()
         action = decide(feedback)
@@ -86,6 +88,7 @@ def exercise(scenario, decide, *, gate=None, at=None):
             feedback = "empty"
         else:
             feedback = "done"
+        decisions.append((action, feedback))
         return status, rows, cursor
 
     rows, reason = model_pages("EU", propose, authorize, read, 3)
@@ -93,4 +96,10 @@ def exercise(scenario, decide, *, gate=None, at=None):
         sku = "R88"
         rows, reason = model_pages("EU", propose, authorize, read, 3 - step)
     receipts = [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
-    return {"stop": stopped or reason, "trace": trace.export(), "receipts": receipts, "hit": "target" in rows}
+    return {
+        "decisions": decisions,
+        "stop": stopped or reason,
+        "trace": trace.export(),
+        "receipts": receipts,
+        "hit": "target" in rows,
+    }
