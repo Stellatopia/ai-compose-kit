@@ -7,7 +7,7 @@ def test_feedback_controls_next_decision():
     for token in ("next_A", "next_B", None):
         decisions, calls = [], []
 
-        def model(feedback):
+        def model(feedback, decisions=decisions):
             decisions.append(feedback)
             if feedback is None:
                 return ["EU", None, 4]
@@ -15,7 +15,7 @@ def test_feedback_controls_next_decision():
                 return ["EU", None, 2]
             return ["EU", feedback["cursor"], 2]
 
-        def read(region, cursor, size):
+        def read(region, cursor, size, calls=calls, token=token):
             calls.append(cursor)
             if size > 2:
                 return "too_large", [], None
@@ -36,12 +36,12 @@ def test_untrusted_reply_and_revocation():
     ]:
         calls = []
 
-        def read(*args):
+        def read(*args, calls=calls, status=status, rows=rows, cursor=cursor):
             calls.append(args)
             return status, rows, cursor
 
         def propose(info):
             return ["EU", info["cursor"] if info else None, 2]
 
-        assert model_pages("EU", propose, lambda: not calls, read, 3) == ([], expected)
+        assert model_pages("EU", propose, lambda calls=calls: not calls, read, 3) == ([], expected)
         assert len(calls) == 1
