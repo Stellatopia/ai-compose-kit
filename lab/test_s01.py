@@ -33,26 +33,29 @@ class FakeClient:
 
 
 class DiscoverTest(unittest.TestCase):
+    rows = (
+        {"id": "tool.write", "type": "lookup", "version": 2},
+        {"id": "tool.read", "type": "lookup", "version": 1, "attributes": {"max_length": 32}},
+    )
+
     def test_positive_lookup(self):
-        client = FakeClient(
-            [{"id": "tool.read", "type": "lookup", "version": 1, "attributes": {"max_length": 32}}]
-        )
+        client = FakeClient(self.rows)
         self.assertEqual(
             s01.discover(client, "lookup", MANIFEST, ["skill.summarize"]), [{"id": "tool.read", "version": 1}]
         )
         self.assertEqual(client.calls, [("tool.read", 1)])
 
     def test_unknown_skill(self):
-        client = FakeClient([{"id": "tool.read", "type": "lookup", "version": 1}])
+        client = FakeClient(self.rows)
         self.assertEqual(s01.discover(client, "lookup", MANIFEST, ["skill.nope"]), [])
         self.assertEqual(client.calls, [])
 
     def test_unauthorized_dropped(self):
-        client = FakeClient([{"id": "tool.read", "type": "lookup", "version": 1}], allowed=False)
+        client = FakeClient(self.rows, allowed=False)
         self.assertEqual(s01.discover(client, "lookup", MANIFEST, ["skill.summarize"]), [])
 
     def test_no_type_match(self):
-        client = FakeClient([{"id": "tool.read", "type": "lookup", "version": 1}])
+        client = FakeClient(self.rows)
         self.assertEqual(s01.discover(client, "search", MANIFEST, ["skill.summarize"]), [])
 
     def test_manifest_order_and_filtering(self):

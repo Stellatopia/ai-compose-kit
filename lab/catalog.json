@@ -1,0 +1,42 @@
+[
+  {
+    "id": "inventory.lookup",
+    "type": "inventory",
+    "description": "查询指定物料的可用数量",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "sku": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sku"
+      ],
+      "additionalProperties": false
+    },
+    "attributes": {
+      "warehouse": "W9"
+    }
+  },
+  {
+    "id": "ticket.lookup",
+    "type": "ticket",
+    "description": "查询工单状态",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "ticket_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ticket_id"
+      ],
+      "additionalProperties": false
+    },
+    "attributes": {
+      "queue": "Q4"
+    }
+  }
+]

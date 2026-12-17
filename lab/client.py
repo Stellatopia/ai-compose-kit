@@ -22,7 +22,7 @@ class Client:
             conn.close()
 
     def list_tools(self, kind):
-        if kind not in ("lookup", "search"):
+        if kind not in ("lookup", "search", "inventory", "ticket"):
             raise ValueError("kind")
         items = []
         for offset in range(0, 1000, 100):

@@ -43,6 +43,13 @@ def discover(client, kind, manifest_bytes, skills):
     return rows
 
 
+CONTRACTS = {
+    "tool.read": ("lookup", "query"),
+    "inventory.lookup": ("inventory", "sku"),
+    "ticket.lookup": ("ticket", "ticket_id"),
+}
+
+
 def selection(raw, candidates):
     """Decode model output as data only; permit one typed, discovered choice."""
     import json
@@ -58,14 +65,20 @@ def selection(raw, candidates):
         return None
     if not isinstance(d, dict) or set(d) != {"id", "version", "args"}:
         return None
-    if type(d["version"]) is not int or d["version"] < 1 or d["id"] != "tool.read":
+    if (
+        type(d["version"]) is not int
+        or d["version"] < 1
+        or not isinstance(d["id"], str)
+        or d["id"] not in CONTRACTS
+    ):
         return None
     if {"id": d["id"], "version": d["version"]} not in candidates:
         return None
+    key = CONTRACTS[d["id"]][1]
     args = d["args"]
-    if not isinstance(args, dict) or set(args) != {"query"}:
+    if not isinstance(args, dict) or set(args) != {key}:
         return None
-    text = args["query"]
+    text = args[key]
     if type(text) is not str or not text.strip() or len(text) > 32:
         return None
     return d

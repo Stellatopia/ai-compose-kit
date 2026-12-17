@@ -5,8 +5,11 @@ import s02
 from s02 import ToolInvokeError, invoke
 
 PAGE = {
-    "items": [{"id": "tool.read", "type": "lookup", "version": 1, "attributes": {"max_length": 32}}],
-    "total": 1,
+    "items": [
+        {"id": "tool.write", "type": "lookup", "version": 2},
+        {"id": "tool.read", "type": "lookup", "version": 1, "attributes": {"max_length": 32}},
+    ],
+    "total": 2,
 }
 ARGS = {"query": "abc"}
 
