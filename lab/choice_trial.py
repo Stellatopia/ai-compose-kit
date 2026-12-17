@@ -1,6 +1,7 @@
 """#78 Explicit opt-in evaluation with synthetic tools. Never pass the oracle to the model."""
 
 import json
+import re
 from time import monotonic
 from uuid import uuid4
 
@@ -22,16 +23,44 @@ def valid_abstention(literal, selected, executions, error):
     return literal == "null" and selected is False and executions == 0 and error is False
 
 
+def closed_definition(names, schema):
+    return set(names) == {"type", "description", "attributes", "input_schema", "id", "version"} and set(
+        schema
+    ) == {"type", "properties", "required", "additionalProperties"}
+
+
+def bound_attributes(kind, keys):
+    if kind == "inventory":
+        return set(keys) == {"warehouse"}
+    if kind == "ticket":
+        return set(keys) == {"queue"}
+    return False
+
+
 def prompt(question, tools):
     """Render only the caller's already scoped inventory/ticket definitions."""
     seen = set()
     for item in tools:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise TypeError("malformed tool")
         name = item["id"]
         if name not in CAPABILITIES or name in seen:
             raise ValueError("unsupported or ambiguous tool")
         seen.add(name)
         kind, key = CONTRACTS[name]
-        schema = item["input_schema"]
+        schema = item.get("input_schema")
+        attrs = item.get("attributes")
+        if (
+            type(schema) is not dict
+            or not closed_definition(list(item), list(schema))
+            or type(attrs) is not dict
+            or not bound_attributes(kind, list(attrs))
+            or not all(type(v) is str and re.fullmatch("[A-Z][0-9]{1,8}", v) for v in attrs.values())
+            or not isinstance(item["description"], str)
+            or not item["description"].strip()
+            or not isinstance(schema["properties"], dict)
+        ):
+            raise ValueError("unexpected tool metadata")
         if (
             item["type"] != kind
             or type(item["version"]) is not int
@@ -58,8 +87,8 @@ def prompt(question, tools):
 
 def trial(question, tools, infer, client, adapter, expected):
     """Measure the actual synthetic call before comparison with expected output."""
-    rows = [{"id": t["id"], "version": t["version"]} for t in tools]
     request = prompt(question, tools)
+    rows = [{"id": t["id"], "version": t["version"]} for t in tools]
     start = monotonic()
     raw = infer(request)
     ms = round((monotonic() - start) * 1000)
