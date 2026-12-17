@@ -24,7 +24,10 @@ def _unattributed(left, right, intervals):
 class Timeline:
     """One host-owned, single-writer timeline. Never use diagnostics to authorize execution."""
 
-    def __init__(self):
+    def __init__(self, *, max_attempts=2):
+        if type(max_attempts) is not int or max_attempts < 1:
+            raise ValueError("invalid attempt budget")
+        self._max_attempts = max_attempts
         self.run_id = uuid4().hex
         self._models = []
         self._events = []
@@ -40,8 +43,17 @@ class Timeline:
             _time(end, first)
         if type(cancelled) is not bool:
             raise ValueError("invalid cancellation")
+        if self._models and self._models[-1]["cancelled"]:
+            raise ValueError("request cancelled")
+        # A new model step invalidates pending decisions. In-flight tools
+        # can still report their actual outcome against the original step.
+        for call_id, prev in list(self._calls.items()):
+            if prev["state"] in ("requested", "validated", "authorized", "retry_wait", "busy"):
+                reason = "cancelled" if cancelled else "superseded"
+                self._record(call_id, reason, start, prev["attempt"], prev)
         self._models.append(
             {
+                "model_step": len(self._models) + 1,
                 "start": start,
                 "end": end,
                 "first_ms": None if first is None else first - start,
@@ -60,10 +72,18 @@ class Timeline:
                 raise ValueError("invalid request")
             attempt = 0
         else:
+            if prev["state"] != "executing" and prev["model_step"] != len(self._models):
+                raise ValueError("stale model step")
+            if state == "retry_wait" and prev["attempt"] >= self._max_attempts:
+                raise ValueError("attempt budget exhausted")
             if not allowed_step(prev["state"], state):
                 raise ValueError("invalid transition")
             attempt = prev["attempt"] + int(state == "executing")
-        event = {"call_id": call_id, "state": state, "at": at, "attempt": attempt}
+        self._record(call_id, state, at, attempt, prev)
+
+    def _record(self, call_id, state, at, attempt, prev):
+        parent = prev["model_step"] if prev else len(self._models)
+        event = {"model_step": parent, "call_id": call_id, "state": state, "at": at, "attempt": attempt}
         if state in ("ok", "unknown", "busy", "failed", "denied", "rejected"):
             executed = prev["state"] == "executing"
             if not valid_outcome(state, executed, state == "busy"):
@@ -72,6 +92,8 @@ class Timeline:
         if prev is not None:
             self._intervals.append((prev["at"], at))
             event["previous_ms"] = at - prev["at"]
+            if prev["state"] == "retry_wait":
+                event["backoff_ms"] = event["previous_ms"]
         self._events.append(event)
         self._calls[call_id] = event
         self._last = at
@@ -88,5 +110,6 @@ class Timeline:
             "gaps_ms": gaps,
             "requested": len(self._calls),
             "executions": sum(e["state"] == "executing" for e in self._events),
+            "backoff_ms": sum(e.get("backoff_ms", 0) for e in self._events),
             "tool_ms": sum(e["previous_ms"] for e in self._events if e.get("executed")),
         }
