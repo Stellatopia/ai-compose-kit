@@ -25,7 +25,7 @@ def admit_read(authorized, cancelled, version_matches, fresh):
     return authorized is True and cancelled is False and version_matches is True and fresh is True
 
 
-def exercise(scenario, decide, *, gate=None, at=None):
+def exercise(scenario, decide, *, gate=None, at=None, preflight=None):
     """Synthetic trusted host. EU is fixed and only the empty fixture authorizes R88."""
     folder = Path(tempfile.mkdtemp(prefix="counted-pages-"))
     trace = Timeline()
@@ -62,6 +62,9 @@ def exercise(scenario, decide, *, gate=None, at=None):
         trace.step(step, "validated", ms())
         change = gate if step == at else None
         allowed = admit_read(change != "revoked", change == "cancelled", change != "stale", step <= 3)
+        if allowed and preflight is not None and preflight() is not True:
+            change = "revoked"
+            allowed = False
         trace.step(step, "authorized" if allowed else "denied", ms())
         if not allowed:
             stopped = change or "budget"
