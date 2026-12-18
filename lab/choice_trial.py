@@ -82,13 +82,16 @@ _CODE = re.compile(r"[A-Z][0-9]{1,8}")
 
 
 _CANCEL = re.compile(
-    r"取消|停止|(?:请勿|不要|不用|无需|别|禁止|暂不|不必)(?:再|继续|帮我|进行|执行)*(?:查|执行)"
+    r"取消|停止|(?:请勿|不要|不用|无需|别|禁止|暂不|不必)[^，。！？,;；!?\n]*(?:查|执行)"
     r"|不查|do\s+not\s+(?:look\s*up|query|check)|cancel\s+(?:the\s+)?(?:query|lookup)",
     re.IGNORECASE,
 )
 _DOMAIN = {
-    "inventory.lookup": re.compile(r"库存|物料|货号|零件|余量|备货|\binventory\b|\bstock\b", re.IGNORECASE),
-    "ticket.lookup": re.compile(r"工单|服务单|办结|\bticket\b", re.IGNORECASE),
+    "inventory.lookup": re.compile(
+        r"库存|物料|货号|零件|余量|备货|(?:当前|可用|可分配)(?:数量|件数)|\binventory\b|\bstock\b",
+        re.IGNORECASE,
+    ),
+    "ticket.lookup": re.compile(r"工单|服务单|办结|办理进度|当前状态|\bticket\b", re.IGNORECASE),
 }
 
 
