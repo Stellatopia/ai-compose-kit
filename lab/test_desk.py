@@ -1,0 +1,120 @@
+import json
+import sqlite3
+from pathlib import Path
+from types import SimpleNamespace as Options
+
+import pytest
+from desk import ToolInvokeError, ask, candidates, digest, init, put
+from lot_reader import put as add
+from lot_reader import run
+
+
+class Catalog:
+    port = 5000
+    capability = "fake-unit-test-only"
+    version = 1
+    permitted = True
+
+    def list_tools(self, kind):
+        definitions = json.loads(Path(__file__).with_name("catalog.json").read_text())
+        items = [dict(t, version=self.version) for t in definitions if t["type"] == kind]
+        return {"items": items, "total": len(items)}
+
+    def authorize(self, t, v):
+        return self.permitted and self.version == v
+
+
+@pytest.fixture
+def context(tmp_path):
+    with sqlite3.connect(tmp_path / "desk.sqlite") as db:
+        init(db)
+        yield (
+            db,
+            Options(run="sample", library=None, lore_port=5555, model=None, limit=2, budget=4),
+            Catalog(),
+        )
+
+
+def select(*_):
+    return json.dumps({"id": "inventory.lookup", "version": 1, "args": {"sku": "E71"}}), 4
+
+
+def test_durable(context):
+    db, o, c = context
+    question = "查一下 E71 的库存"
+    put(db, "inventory", "E71", "45")
+    assert ask(db, o, c, question, select)["result"]["value"] == 45
+    with sqlite3.connect(db.execute("pragma database_list").fetchone()[2]) as other:
+        assert ask(other, o, c, question, None)["replayed"]
+    with pytest.raises(ToolInvokeError, match="RUN_CONFLICT"):
+        ask(db, o, c, "另一个请求", None)
+    put(db, "inventory", "E71", "56")
+    with pytest.raises(ToolInvokeError, match="RESULT_DENIED"):
+        ask(db, o, c, question, None)
+    c.permitted = False
+    with pytest.raises(ToolInvokeError, match="TOOL_DENIED"):
+        ask(db, o, c, question, None)
+
+
+@pytest.mark.parametrize("text", ["E71 是什么颜色", "E71 的单价", "请问 E71 天气预报", "请查 E72 的库存"])
+def test_no_adapter(context, text):
+    db, o, c = context
+    res = ask(db, o, c, text, select)
+    assert res["calls"] == 0 and res["result"] is None
+
+
+def pages(context, decisions, other=(), before_second=None):
+    db, o, c = context
+    actions = iter(decisions)
+    count = 0
+
+    def decide(*args, **kw):
+        nonlocal count
+        count += 1
+        if count == 2 and before_second:
+            before_second()
+        return next(actions), 3
+
+    return run(db, o, c, "W9", "P5", "4", other, decide, candidates, digest)
+
+
+def test_pages(context):
+    db, o, c = context
+    for lot, n in enumerate(("1", "2", "8")):
+        add(db, "W9", "P5", "L" + str(lot), n)
+    o.limit = 4
+    got = pages(context, ["START", "SHRINK", "NEXT"])
+    assert got["result"] == {"sku": "P5", "quantity": 8, "lot": "L2", "region": "W9"}
+    assert got["calls"] == 3 and got["steps"][2]["parent"] == got["steps"][1]["call_id"]
+    assert "P5" not in db.execute("SELECT receipt FROM runs").fetchone()[0]
+    assert pages(context, [])["replayed"]
+    assert db.execute("SELECT COUNT(*) FROM page_reads").fetchone()[0] == 3
+    c.version = 2
+    with pytest.raises(ToolInvokeError, match="RESULT_DENIED"):
+        pages(context, [])
+
+
+@pytest.mark.parametrize("change", ["version", "revoke", "source"])
+def test_dynamic_denial(context, change):
+    db, _o, c = context
+    add(db, "W9", "P6", "L1", "9")
+
+    def changed():
+        if change == "version":
+            c.version = 2
+        if change == "revoke":
+            c.permitted = False
+        if change == "source":
+            add(db, "W9", "P6", "L1", "10")
+
+    denied = pages(context, ["START", "ALTERNATE"], ["P6"], changed)
+    assert denied["calls"] == 1 and denied["result"] is None and denied["status"] == "blocked"
+
+
+def test_budget(context):
+    db, o, _ = context
+    add(db, "W9", "P6", "L1", "9")
+    assert pages(context, ["START", "ALTERNATE"])["status"] == "empty"
+    o.run = "new"
+    o.budget = 1
+    assert pages(context, ["START"], ["P6"])["status"] == "budget"
