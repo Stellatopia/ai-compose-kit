@@ -24,3 +24,26 @@ bindings. A subprocess runs the real Registry HTTP handler over synthetic in-mem
 A different process records each actual inventory read. The experiment covers one scoped
 inventory tool. It does not establish two-tool routing, deployment readiness or other models'
 behavior. Existing tests and baselines remain intact.
+
+## Independent run summary (#77)
+
+At revision 7d70909 the approved offline Qwen3 1.7B model ran all seven cases.
+The independent Registry used its real HTTP handler and an in-memory catalog.
+The host read synthetic inventory in separate processes. In order, the execution
+counts were 1, 3, 2, 1, 1, 1, 1. The paginated run shrank the request and
+read page two. The unauthorized substitution, revocation, version drift and
+service loss allowed zero further executions. Invalid proposals are checked
+independently and do not get a successful ledger projection.
+
+Use the same pinned dependencies and model as above. Save private evidence
+outside the checkout, and pass the complete run to the verifier.
+
+```sh
+umask 077
+python -B lab/registry_replay.py "$LOCAL_GGUF" > "$PRIVATE_OUTPUT"
+python -B lab/check_joined_replay.py < "$PRIVATE_OUTPUT"
+```
+
+The verifier checks order, distinct run identifiers, counts, stop conditions and
+per-step reconciliation. Its output omits run identifiers and actual arguments.
+It cannot authenticate a trace supplied by an untrusted party.
