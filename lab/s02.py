@@ -1,0 +1,107 @@
+# s02.py
+import hashlib
+import time
+
+from s01 import CONTRACTS
+
+SCOPE = ("app", "owner-x")
+
+
+class ToolInvokeError(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+def _event(event_id, run_id, kind, parent_id, digest, elapsed_ms, status, error):
+    return {
+        "schema_version": 1,
+        "event_id": event_id,
+        "run_id": run_id,
+        "kind": kind,
+        "parent_id": parent_id,
+        "definition_digest": digest,
+        "elapsed_ms": int(elapsed_ms),
+        "status": status,
+        "error": error,
+        "usage": None,
+        "cost": None,
+    }
+
+
+def _record(trace, run_id, digest, started, tool_ms, status, error):
+    root = _event(
+        run_id + "-root", run_id, "run", None, digest, (time.monotonic() - started) * 1000, status, error
+    )
+    child = _event(run_id + "-tool", run_id, "tool", root["event_id"], digest, tool_ms, status, error)
+    trace.ingest(root, scope=SCOPE)
+    trace.ingest(child, scope=SCOPE)
+
+
+def invoke(client, run_id, tool_id, version, args, lookup, trace):
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ValueError("run_id")
+    started = time.monotonic()
+    tool_ms = 0.0
+    status, error, result = "ok", None, None
+    digest = hashlib.sha256((f"{tool_id}:{version}").encode("ascii", "replace")).hexdigest()
+
+    def fail(code):
+        raise ToolInvokeError(code)
+
+    try:
+        if not isinstance(tool_id, str) or tool_id not in CONTRACTS:
+            fail("UNKNOWN_TOOL")
+        kind, key = CONTRACTS[tool_id]
+        if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
+            fail("BAD_VERSION")
+        if (
+            not isinstance(args, dict)
+            or set(args) != {key}
+            or not isinstance(args[key], str)
+            or not args[key].strip()
+            or len(args[key]) > 32
+        ):
+            fail("BAD_ARGS")
+        page = client.list_tools(kind)
+        items = page.get("items") if isinstance(page, dict) else None
+        current = next(
+            (
+                i
+                for i in (items or [])
+                if isinstance(i, dict)
+                and i.get("id") == tool_id
+                and i.get("type") == kind
+                and not isinstance(i.get("version"), bool)
+                and isinstance(i.get("version"), int)
+            ),
+            None,
+        )
+        if current is None:
+            fail("UNKNOWN_TOOL")
+        if current["version"] != version:
+            fail("BAD_VERSION")
+        properties = current.get("attributes")
+        limit = properties.get("max_length") if isinstance(properties, dict) else None
+        if kind != "lookup":
+            limit = 32
+        if type(limit) is not int or not 1 <= limit <= 32 or len(args[key]) > limit:
+            fail("BAD_ARGS")
+        if client.authorize(tool_id, version) is not True:
+            fail("TOOL_DENIED")
+        if not callable(lookup):
+            fail("LOOKUP_INVALID")
+        call_started = time.monotonic()
+        result = lookup(args[key])
+        tool_ms = (time.monotonic() - call_started) * 1000
+    except ToolInvokeError as exc:
+        status, error = "failed", exc.code
+        _record(trace, run_id, digest, started, tool_ms, status, error)
+        raise
+    except Exception:
+        tool_ms = tool_ms or (time.monotonic() - started) * 1000
+        status, error = "failed", "TOOL_ERROR"
+        _record(trace, run_id, digest, started, tool_ms, status, error)
+        raise
+    _record(trace, run_id, digest, started, tool_ms, status, error)
+    return result

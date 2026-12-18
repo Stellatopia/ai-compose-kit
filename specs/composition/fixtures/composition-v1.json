@@ -1,0 +1,35 @@
+{
+  "description": "Literal AI-F19 composition manifest and the selections reserve item A01 must produce. Tool order in every expectation is the declaration order of the manifest, independent of the request order.",
+  "manifest": {
+    "schema_version": 1,
+    "tools": [
+      {"id": "tool.read", "name": "Read a file"},
+      {"id": "tool.write", "name": "Write a file"},
+      {"id": "tool.search", "name": "Search the library"}
+    ],
+    "skills": [
+      {"id": "skill.summarize", "requires": ["tool.read"], "uses": []},
+      {"id": "skill.report", "requires": ["tool.write"], "uses": ["skill.summarize"]},
+      {"id": "skill.research", "requires": ["tool.search"], "uses": ["skill.summarize"]}
+    ]
+  },
+  "selections": [
+    {"requested": ["skill.report"], "tools": ["tool.read", "tool.write"]},
+    {"requested": ["skill.research", "skill.report"], "tools": ["tool.read", "tool.write", "tool.search"]},
+    {"requested": ["skill.report", "skill.research"], "tools": ["tool.read", "tool.write", "tool.search"]},
+    {"requested": ["skill.summarize", "skill.summarize"], "tools": ["tool.read"]},
+    {"requested": [], "tools": []}
+  ],
+  "invalid": [
+    {"name": "duplicate-tool", "pointer": "/tools/1/id", "value": "tool.read"},
+    {"name": "duplicate-skill", "pointer": "/skills/1/id", "value": "skill.summarize"},
+    {"name": "missing-tool", "pointer": "/skills/0/requires/0", "value": "tool.missing"},
+    {"name": "undeclared-use", "pointer": "/skills/1/uses/0", "value": "skill.ghost"},
+    {"name": "self-use", "pointer": "/skills/1/uses/0", "value": "skill.report"},
+    {"name": "bad-version", "pointer": "/schema_version", "value": 2},
+    {"name": "extra-root-key", "pointer": "/selection", "value": ["skill.report"]},
+    {"name": "bad-tool-id", "pointer": "/tools/0/id", "value": "Tool.read"},
+    {"name": "empty-tools", "pointer": "/tools", "value": []},
+    {"name": "duplicate-requires", "pointer": "/skills/0/requires", "value": ["tool.read", "tool.read"]}
+  ]
+}
