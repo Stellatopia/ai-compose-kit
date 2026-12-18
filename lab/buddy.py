@@ -90,13 +90,23 @@ class Run:
         if type(call_id) is not str or not call_id.strip():
             raise ValueError("invalid request identity")
         event_ids(self.run_id, call_id)
-        if not self.replay:
-            return self._perform(raw, rows, client, adapter, call_id)
         proposal = selection(raw, rows)
-        if not proposal:
-            return self._perform(raw, rows, client, adapter, call_id)
-        identity = (client.port, sha256(client.capability.encode()).digest(), self.run_id, call_id)
-        fingerprint = sha256(json.dumps(proposal, sort_keys=True).encode()).digest()
+        if not self.replay:
+            return self._perform(raw, proposal, client, adapter, call_id)
+        secret = getattr(client, "capability", None)
+        if type(secret) is not str or not secret:
+            # Unbound diagnostic runs can only report a non-action.
+            if proposal:
+                raise ValueError("missing client identity")
+            return self._perform(raw, proposal, client, adapter, call_id)
+        identity = (client.port, sha256(secret.encode()).digest(), self.run_id, call_id)
+        if proposal:
+            message = json.dumps(proposal, sort_keys=True).encode()
+        elif type(raw) is str and raw.strip(" \t\r\n") == "null":
+            message = b"null"
+        else:
+            message = b"invalid:" + (raw.encode("utf-8", "surrogatepass") if type(raw) is str else b"")
+        fingerprint = sha256(message).digest()
         with Session._guard:
             slot = Session._requests.setdefault(identity, _Request(fingerprint))
         with slot.lock:
@@ -106,7 +116,8 @@ class Run:
                 # Revalidate current definition and privileges. No second adapter call.
                 from s02 import authorize_request
 
-                authorize_request(client, proposal["id"], proposal["version"], proposal["args"])
+                if proposal:
+                    authorize_request(client, proposal["id"], proposal["version"], proposal["args"])
                 if not slot.done:
                     raise ValueError("previous outcome unknown")
                 result = slot.visible.read() if slot.visible is not None else deepcopy(slot.value)
@@ -116,7 +127,7 @@ class Run:
                 self.executions = slot.executions
                 return result
             slot.started = True
-            value = self._perform(raw, rows, client, adapter, call_id)
+            value = self._perform(raw, proposal, client, adapter, call_id)
             slot.value, slot.chosen = deepcopy(value), deepcopy(self.chosen)
             slot.visible = (
                 VisibleResult(slot.value, self._visibility) if self._visibility is not None else None
@@ -125,8 +136,7 @@ class Run:
             slot.done = True
             return value
 
-    def _perform(self, raw, rows, client, adapter, call_id):
-        choice = selection(raw, rows)
+    def _perform(self, raw, choice, client, adapter, call_id):
         if not choice:
             # An abstention is the bare word null, allowing the whitespace of JSON around it.
             # Any other whitespace (a no-break space, an em space) or a quoted or embedded null
