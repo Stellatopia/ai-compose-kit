@@ -138,7 +138,17 @@ _CODE = re.compile(r"[A-Z][0-9]{1,8}")
 
 
 def trial(
-    question, tools, infer, client, adapter, expected, *, compact=False, verify=None, require_target=False
+    question,
+    tools,
+    infer,
+    client,
+    adapter,
+    expected,
+    *,
+    compact=False,
+    verify=None,
+    require_target=False,
+    veto_attributes=False,
 ):
     """Measure the actual synthetic call before comparison with expected output.
 
@@ -150,6 +160,8 @@ def trial(
     blocked with UNGROUNDED_TARGET, never as an abstention of the model. The expected answer plays
     no part in it. The default is off.
     """
+    if veto_attributes and not require_target:
+        raise ValueError("attribute veto requires the original target check")
     request = prompt(question, tools, compact=compact)
     rows = [{"id": t["id"], "version": t["version"]} for t in tools]
     start = monotonic()
@@ -163,6 +175,12 @@ def trial(
     choice = selection(raw, rows) if (verify is not None or require_target) else None
     if choice is not None and require_target and not _grounded(question, choice):
         return _blocked(raw, "UNGROUNDED_TARGET", ms)
+    if veto_attributes and choice is not None:
+        from attribute_entry import solve as check_attributes
+
+        # Veto only. Never substitute a proposal or bypass the existing gates.
+        if check_attributes({"question": question, "choice": choice}) != "defer":
+            return _blocked(raw, "UNSUPPORTED_ATTRIBUTE", ms)
     if verify is not None and choice is not None:
         # Optional experiment. This may veto a proposal but can never authorize it.
         data = {"question": question, "proposal": choice, "can_answer": CAPABILITIES[choice["id"]]}

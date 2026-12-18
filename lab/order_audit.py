@@ -46,7 +46,7 @@ def code(value):
     return json.dumps(value, sort_keys=True) if value is not None else None
 
 
-def examine(cases, mode, infer, *, require_target=False, records=None):
+def examine(cases, mode, infer, *, require_target=False, records=None, veto_attributes=False):
     if mode not in ("baseline", "standard", "compact", "verified"):
         raise ValueError("variant")
     report = {"mode": mode, "rows": []}
@@ -87,6 +87,7 @@ def examine(cases, mode, infer, *, require_target=False, records=None):
                 compact=mode in ("compact", "verified"),
                 verify=review if mode == "verified" else None,
                 require_target=require_target,
+                veto_attributes=veto_attributes,
             )
             if len(called) != outcome["calls"]:
                 raise ValueError("adapter count")
