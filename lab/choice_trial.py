@@ -137,6 +137,29 @@ def _grounded(question, choice):
 _CODE = re.compile(r"[A-Z][0-9]{1,8}")
 
 
+def capability_denial(question, choice, *, legacy_veto=False):
+    """Return a denial reason after selection and grounding. Never grant access."""
+    from attribute_entry import solve as check_attributes
+
+    # Veto only. Never substitute a proposal or bypass the existing gates.
+    scope = question
+    if not legacy_veto and choice["id"] == "inventory.lookup":
+        from temporal_entry import solve as check_time
+
+        decision = check_time({"question": question})
+        if decision == "current_exclusion":
+            # Only the known terminal correction is removable. Recheck the entire
+            # surviving request for price, absolute dates and the original target.
+            scope = question[: max(question.rfind("，"), question.rfind(","))]
+            if not _grounded(scope, choice):
+                return "UNGROUNDED_TARGET"
+        elif decision != "defer":
+            return "UNSUPPORTED_ATTRIBUTE"
+    if check_attributes({"question": scope, "choice": choice}) != "defer":
+        return "UNSUPPORTED_ATTRIBUTE"
+    return None
+
+
 def trial(
     question,
     tools,
@@ -177,24 +200,9 @@ def trial(
     if choice is not None and require_target and not _grounded(question, choice):
         return _blocked(raw, "UNGROUNDED_TARGET", ms)
     if veto_attributes and choice is not None:
-        from attribute_entry import solve as check_attributes
-
-        # Veto only. Never substitute a proposal or bypass the existing gates.
-        scope = question
-        if not legacy_veto and choice["id"] == "inventory.lookup":
-            from temporal_entry import solve as check_time
-
-            decision = check_time({"question": question})
-            if decision == "current_exclusion":
-                # Only the known terminal correction is removable. Recheck the entire
-                # surviving request for price, absolute dates and the original target.
-                scope = question[: max(question.rfind("，"), question.rfind(","))]
-                if not _grounded(scope, choice):
-                    return _blocked(raw, "UNGROUNDED_TARGET", ms)
-            elif decision != "defer":
-                return _blocked(raw, "UNSUPPORTED_ATTRIBUTE", ms)
-        if check_attributes({"question": scope, "choice": choice}) != "defer":
-            return _blocked(raw, "UNSUPPORTED_ATTRIBUTE", ms)
+        reason = capability_denial(question, choice, legacy_veto=legacy_veto)
+        if reason:
+            return _blocked(raw, reason, ms)
     if verify is not None and choice is not None:
         # Optional experiment. This may veto a proposal but can never authorize it.
         data = {"question": question, "proposal": choice, "can_answer": CAPABILITIES[choice["id"]]}

@@ -12,7 +12,7 @@ from uuid import uuid4
 
 import validation
 from buddy import Run
-from choice_trial import _grounded, prompt
+from choice_trial import _grounded, capability_denial, prompt
 from client import Client
 from definition_pin import solve as unchanged
 from execution_proof import solve as reconciled
@@ -134,7 +134,8 @@ def experiment(question, infer, *, change=None, reverse=False):
         duration = round((time.monotonic() - start) * 1000)
         picked = selection(raw, rows)
         accepted = picked and _grounded(question, picked)
-        selected = [picked["id"], picked["version"]] if accepted else None
+        blocked = accepted and capability_denial(question, picked)
+        selected = [picked["id"], picked["version"]] if accepted and not blocked else None
         ctrl.send(change)
         if receive(ctrl):
             raise ValueError("unexpected early authorization")
@@ -154,7 +155,9 @@ def experiment(question, infer, *, change=None, reverse=False):
             return receive(actions)
 
         actual = Run(run)
-        if not selected:
+        if blocked:
+            outcome = "blocked"
+        elif not selected:
             outcome = "abstain" if raw.strip(" \r\n\t") == "null" else "invalid"
         else:
             try:

@@ -9,7 +9,7 @@ evidence fits the claimed outcome exactly; nothing is inferred and malformed
 input yields False.
 """
 
-_OUTCOMES = ("abstain", "invalid", "drift", "denied", "executed")
+_OUTCOMES = ("abstain", "invalid", "blocked", "drift", "denied", "executed")
 _TOOLS = ("inventory.lookup", "ticket.lookup")
 
 
@@ -60,7 +60,7 @@ def _valid_rows(rows, run, selection, width):
 def solve(x):
     """Return True when the evidence in ``x`` fits its claimed outcome.
 
-    abstain and invalid need a null selection with no auth or actions; drift
+    abstain, invalid and blocked need a null selection with no auth or actions; drift
     needs a selection with neither; denied needs one False auth and no
     action; executed needs one True auth and exactly one action.
     """
@@ -76,7 +76,7 @@ def solve(x):
     if not _valid_rows(actions, run, selection, 3):
         return False
     allowed = auth[0][3] if auth else None
-    if outcome in ("abstain", "invalid"):
+    if outcome in ("abstain", "invalid", "blocked"):
         return selection is None and not auth and not actions
     if selection is None:
         return False
