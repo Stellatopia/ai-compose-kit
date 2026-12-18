@@ -42,7 +42,7 @@ class Target(unittest.TestCase):
         self.verify = Mock(return_value="true")
 
     def sample(self, question, raw, expected=None, order=None, verify=False, **options):
-        catalog = self.catalog if order is None else self.catalog[::-1] if order == "reversed" else order
+        catalog = self.catalog[::-1] if order == "reversed" else self.catalog  # "given" or None
         return trial(
             question,
             catalog,
@@ -57,7 +57,7 @@ class Target(unittest.TestCase):
     def assert_ungrounded(self, sample, raw):
         self.assertEqual(
             (sample["verdict"], sample["raw"], sample["calls"], sample["successes"], sample["error"]),
-            ("blocked", raw, 0, 0, "UNNGROUNDED_TARGET"),
+            ("blocked", raw, 0, 0, "UNGROUNDED_TARGET"),
         )
         self.assertEqual(set(sample), FIELDS)
         self.assertIsInstance(sample["ms"], int)

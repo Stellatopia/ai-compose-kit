@@ -118,11 +118,37 @@ def _blocked(raw, error, ms, check=None):
     )
 
 
-def trial(question, tools, infer, client, adapter, expected, *, compact=False, verify=None):
+def _grounded(question, choice):
+    """Whether the code a lookup is about to use is written in full in the user's question.
+
+    A code is an uppercase ASCII letter followed by one to eight ASCII digits, and on either side
+    of it in the question there must not be an ASCII letter or digit, an underscore or a hyphen.
+    This shows only that the code is there. It does not show that it is the object the user meant.
+    """
+    if choice["id"] not in CAPABILITIES:
+        return True  # nothing to ground: other tools are not looked up by a code
+    code = choice["args"].get(CONTRACTS[choice["id"]][1])
+    if type(code) is not str or _CODE.fullmatch(code) is None:
+        return False
+    # The same code with, on each side, no ASCII letter or digit, underscore or hyphen.
+    return re.search(r"(?<![A-Za-z0-9_-])" + re.escape(code) + r"(?![A-Za-z0-9_-])", question) is not None
+
+
+_CODE = re.compile(r"[A-Z][0-9]{1,8}")
+
+
+def trial(
+    question, tools, infer, client, adapter, expected, *, compact=False, verify=None, require_target=False
+):
     """Measure the actual synthetic call before comparison with expected output.
 
     A timeout of the inference or of the capability check keeps its sample instead of losing
     it. Only a fixed code is reported, never the exception's own text, and nothing is retried.
+
+    With ``require_target`` on, a proposal to look up a code that is not written in the question is
+    stopped first: before the capability check, the authorization and the call. It is reported as
+    blocked with UNGROUNDED_TARGET, never as an abstention of the model. The expected answer plays
+    no part in it. The default is off.
     """
     request = prompt(question, tools, compact=compact)
     rows = [{"id": t["id"], "version": t["version"]} for t in tools]
@@ -134,7 +160,10 @@ def trial(question, tools, infer, client, adapter, expected, *, compact=False, v
         return _blocked(None, "INFERENCE_TIMEOUT", _elapsed(start))
     ms = _elapsed(start)
     check = {}
-    if verify is not None and (choice := selection(raw, rows)) is not None:
+    choice = selection(raw, rows) if (verify is not None or require_target) else None
+    if choice is not None and require_target and not _grounded(question, choice):
+        return _blocked(raw, "UNGROUNDED_TARGET", ms)
+    if verify is not None and choice is not None:
         # Optional experiment. This may veto a proposal but can never authorize it.
         data = {"question": question, "proposal": choice, "can_answer": CAPABILITIES[choice["id"]]}
         review = (
