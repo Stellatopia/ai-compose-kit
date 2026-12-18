@@ -102,7 +102,7 @@ class ClientCase(unittest.TestCase):
         """The catalog is refused with a fixed ValueError that echoes nothing of the response."""
         with serving(reply), self.assertRaises(ValueError) as raised:
             self.client().list_tools(kind)
-        message = str(raised.value)
+        message = str(raised.exception)
         self.assertIn(message, {"invalid catalog", "kind", "incomplete inventory"})
         self.assertNotIn(SECRET, message)
         self.assertNotIn("tool-", message)
@@ -139,7 +139,7 @@ class Catalog(ClientCase):
             {},
             {"items": []},
             {"total": 0},
-            {"items": [], "total": 0, "items": [tool(0)]},  # a repeated key
+            {"items": [], "total": 0} | {"items": [tool(0)]},  # a repeated key
             {"items": [tool(0)], "total": "1"},
             {"items": [tool(0)], "total": 1.0},
             {"items": [tool(0)], "total": True},
@@ -160,10 +160,13 @@ class Catalog(ClientCase):
             with self.subTest(body=body[:16]):
                 self.assertEqual(self.refused(lambda path, query, body=body: (200, body)), "invalid catalog")
 
-    def test_a_status_that_is_not_200_is_still_refused(self):
-        self.assertEqual(
-            self.refused(lambda path, query: (403, {"items": [tool(0)], "total": 1})), "invalid catalog"
-        )
+    def test_a_status_that_is_not_200_keeps_its_own_meaning(self):
+        # The catalog was not served. That is not an invalid catalog and is not reported as one.
+        with (
+            serving(lambda path, query: (403, {"items": [tool(0)], "total": 1})),
+            self.assertRaises(PermissionError),
+        ):
+            self.client().list_tools("inventory")
 
     def test_items_must_be_a_list_as_long_as_the_total_says(self):
         full = rows(100)
@@ -282,10 +285,10 @@ class ThroughRun(ClientCase):
         adapter.assert_not_called()
         self.assertEqual(run.executions, 0)
         self.assertTrue(all(is_tools(path) for path in paths()))  # nothing beyond the catalog was asked
-        receipt = run.receipt()
+        # The failed run and its failed step are both on the trace.
         self.assertEqual(
-            (len(receipt["events"]), receipt["events"][0]["status"], receipt["events"][0]["error"]),
-            (1, "failed", "TOOL_ERROR"),
+            [(event["status"], event["error"]) for event in run.receipt()["events"]],
+            [("failed", "TOOL_ERROR"), ("failed", "TOOL_ERROR")],
         )
 
     def test_a_half_read_catalog_is_never_returned(self):
@@ -300,7 +303,10 @@ class ThroughRun(ClientCase):
     def test_a_valid_catalog_still_authorizes_and_calls(self):
         adapter = mock.Mock(return_value="synthetic")
         run = Run("m16-run-ok")
-        with serving(pages(2, rows(2))):
+        inventory = [
+            {"id": "inventory.lookup", "type": "inventory", "version": 1} | tool(0, id="inventory.lookup")
+        ]
+        with serving(pages(1, inventory)):
             result = run.execute(PROPOSAL, ROWS, self.client(), adapter)
         self.assertEqual(result, "synthetic")
         adapter.assert_called_once_with("inventory.lookup", 1, {"sku": "R77"})
