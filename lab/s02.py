@@ -40,6 +40,13 @@ def event_ids(run_id, call_id=None):
         return run_id + "-root", run_id + "-tool"
     if call_id is not None and (type(call_id) is not str or not call_id.strip()):
         raise ValueError("call_id")
+    if call_id is not None:
+        # Python allows isolated UTF-16 surrogates. JSON can serialize an invalid
+        # pair and a single supplementary scalar identically.
+        try:
+            call_id.encode("utf-8")
+        except UnicodeEncodeError:
+            raise ValueError("call_id") from None
     # Length-safe pair encoding. Never log a caller's raw call ID.
     key = json.dumps([run_id, call_id], ensure_ascii=True, separators=(",", ":"))
     digest = hashlib.sha256(key.encode("ascii")).hexdigest()
