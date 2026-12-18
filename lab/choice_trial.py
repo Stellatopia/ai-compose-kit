@@ -81,6 +81,62 @@ def _grounded(question, choice):
 _CODE = re.compile(r"[A-Z][0-9]{1,8}")
 
 
+_CANCEL = re.compile(
+    r"取消|停止|(?:请勿|不要|不用|无需|别|禁止|暂不|不必)(?:再|继续|帮我|进行|执行)*(?:查|执行)"
+    r"|不查|do\s+not\s+(?:look\s*up|query|check)|cancel\s+(?:the\s+)?(?:query|lookup)",
+    re.IGNORECASE,
+)
+_DOMAIN = {
+    "inventory.lookup": re.compile(r"库存|物料|货号|零件|余量|备货|\binventory\b|\bstock\b", re.IGNORECASE),
+    "ticket.lookup": re.compile(r"工单|服务单|办结|\bticket\b", re.IGNORECASE),
+}
+
+
+def _cancelled(part):
+    return bool(_CANCEL.search(part) or _CANCEL.search(re.sub(r"\s+", "", part)))
+
+
+def _domains(part):
+    return {name for name, pattern in _DOMAIN.items() if pattern.search(part)}
+
+
+def _explicit_other(part, clauses, tool, target):
+    """The same identifier can belong to two tools. Require an explicit positive contrast."""
+    domains = _domains(part)
+    return (
+        _cancelled(part)
+        and len(domains) == 1
+        and tool not in domains
+        and _CODE.findall(part) == [target]
+        and any(
+            re.search(r"只查|只看|仅查|仅查询", other)
+            and not _cancelled(other)
+            and _CODE.findall(other) == [target]
+            and _domains(other) == {tool}
+            for other in clauses
+        )
+    )
+
+
+def _intent_denial(scope, tool, target):
+    """Veto cancellation or a conflicting domain. Never infer the tool from the ID."""
+    clauses = re.split(r"[,，;；。！？!?\n]", scope)
+    domains = set()
+    for part in clauses:
+        if _cancelled(part):
+            part_ids = set(_CODE.findall(part))
+            if not part_ids or (target in part_ids and not _explicit_other(part, clauses, tool, target)):
+                return "CANCELLED"
+            continue
+        # Explicitly alternative attributes permit either lookup, unless a
+        # specific object domain is also stated. Conjunctions stay ambiguous.
+        part = re.sub(r"(?:状态\s*或(?:者)?\s*库存|库存\s*或(?:者)?\s*状态)", "", part)
+        domains.update(_domains(part))
+    if domains and domains != {tool}:
+        return "CONFLICTING_TOOL"
+    return None
+
+
 def capability_denial(question, choice, *, legacy_veto=False):
     """Return a denial reason after selection and grounding. Never grant access."""
     from attribute_entry import solve as check_attributes
@@ -93,7 +149,9 @@ def capability_denial(question, choice, *, legacy_veto=False):
         clauses = re.split(r"[,，;；。]", question)
         excluded = set()
         for clause in clauses:
-            if re.search("不要查|不查|别查|无需查|不用查|排除|忽略|不是", clause):
+            if _explicit_other(clause, clauses, choice["id"], target):
+                continue
+            if _cancelled(clause) or re.search("排除|忽略|不是", clause):
                 excluded.update(_CODE.findall(clause))
         # Only unambiguous, explicitly narrowed targets may survive a multi-code question.
         if target in excluded or (
@@ -119,6 +177,10 @@ def capability_denial(question, choice, *, legacy_veto=False):
                 return "UNGROUNDED_TARGET"
         elif decision != "defer":
             return "UNSUPPORTED_ATTRIBUTE"
+    if not legacy_veto and choice["id"] in CAPABILITIES:
+        reason = _intent_denial(scope, choice["id"], target)
+        if reason:
+            return reason
     if check_attributes({"question": scope, "choice": choice}) != "defer":
         return "UNSUPPORTED_ATTRIBUTE"
     return None
