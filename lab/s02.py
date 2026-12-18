@@ -2,7 +2,7 @@
 import hashlib
 import time
 
-from s01 import CONTRACTS
+from s01 import CONTRACTS, validate_tools
 
 SCOPE = ("app", "owner-x")
 
@@ -38,6 +38,61 @@ def _record(trace, run_id, digest, started, tool_ms, status, error):
     trace.ingest(child, scope=SCOPE)
 
 
+def authorize_request(client, tool_id, version, args):
+    def fail(code):
+        raise ToolInvokeError(code)
+
+    if not isinstance(tool_id, str) or tool_id not in CONTRACTS:
+        fail("UNKNOWN_TOOL")
+    kind, key = CONTRACTS[tool_id]
+    if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
+        fail("BAD_VERSION")
+    if (
+        not isinstance(args, dict)
+        or set(args) != {key}
+        or not isinstance(args[key], str)
+        or not args[key].strip()
+        or len(args[key]) > 32
+    ):
+        fail("BAD_ARGS")
+    page = client.list_tools(kind)
+    items = page.get("items") if isinstance(page, dict) else None
+    if (
+        not isinstance(items, (list, tuple))
+        or sum(isinstance(i, dict) and i.get("id") == tool_id for i in items) != 1
+    ):
+        fail("UNKNOWN_TOOL")
+    current = next(
+        (
+            i
+            for i in (items or [])
+            if isinstance(i, dict)
+            and i.get("id") == tool_id
+            and i.get("type") == kind
+            and not isinstance(i.get("version"), bool)
+            and isinstance(i.get("version"), int)
+        ),
+        None,
+    )
+    if current is None:
+        fail("UNKNOWN_TOOL")
+    if current["version"] != version:
+        fail("BAD_VERSION")
+    properties = current.get("attributes")
+    limit = properties.get("max_length") if isinstance(properties, dict) else None
+    if kind != "lookup":
+        try:
+            validate_tools([current])
+        except (TypeError, ValueError, KeyError):
+            fail("BAD_DEFINITION")
+        limit = 32
+    if type(limit) is not int or not 1 <= limit <= 32 or len(args[key]) > limit:
+        fail("BAD_ARGS")
+    if client.authorize(tool_id, version) is not True:
+        fail("TOOL_DENIED")
+    return key
+
+
 def invoke(client, run_id, tool_id, version, args, lookup, trace):
     if not isinstance(run_id, str) or not run_id.strip():
         raise ValueError("run_id")
@@ -50,45 +105,7 @@ def invoke(client, run_id, tool_id, version, args, lookup, trace):
         raise ToolInvokeError(code)
 
     try:
-        if not isinstance(tool_id, str) or tool_id not in CONTRACTS:
-            fail("UNKNOWN_TOOL")
-        kind, key = CONTRACTS[tool_id]
-        if isinstance(version, bool) or not isinstance(version, int) or version <= 0:
-            fail("BAD_VERSION")
-        if (
-            not isinstance(args, dict)
-            or set(args) != {key}
-            or not isinstance(args[key], str)
-            or not args[key].strip()
-            or len(args[key]) > 32
-        ):
-            fail("BAD_ARGS")
-        page = client.list_tools(kind)
-        items = page.get("items") if isinstance(page, dict) else None
-        current = next(
-            (
-                i
-                for i in (items or [])
-                if isinstance(i, dict)
-                and i.get("id") == tool_id
-                and i.get("type") == kind
-                and not isinstance(i.get("version"), bool)
-                and isinstance(i.get("version"), int)
-            ),
-            None,
-        )
-        if current is None:
-            fail("UNKNOWN_TOOL")
-        if current["version"] != version:
-            fail("BAD_VERSION")
-        properties = current.get("attributes")
-        limit = properties.get("max_length") if isinstance(properties, dict) else None
-        if kind != "lookup":
-            limit = 32
-        if type(limit) is not int or not 1 <= limit <= 32 or len(args[key]) > limit:
-            fail("BAD_ARGS")
-        if client.authorize(tool_id, version) is not True:
-            fail("TOOL_DENIED")
+        key = authorize_request(client, tool_id, version, args)
         if not callable(lookup):
             fail("LOOKUP_INVALID")
         call_started = time.monotonic()

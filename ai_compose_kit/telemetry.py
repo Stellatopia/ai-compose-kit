@@ -107,6 +107,15 @@ def _canonical(event: Mapping[str, Any]) -> str:
     return json.dumps(event, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n"
 
 
+def _snapshot(event: Mapping[str, Any]) -> dict[str, Any]:
+    """O-02 has exactly two nested records. Copy their scalar fields as plain dictionaries."""
+    result = dict(event)
+    for name in ("usage", "cost"):
+        if isinstance(result.get(name), Mapping):
+            result[name] = dict(result[name])
+    return result
+
+
 class _Run:
     __slots__ = ("definition_digest", "root_id")
 
@@ -131,9 +140,11 @@ class TraceStore:
 
     def ingest(self, event: Mapping[str, Any], *, scope: Scope) -> str:
         self._authorized(scope)
-        if not _valid_event(event):
+        if not isinstance(event, Mapping):
             raise DefinitionError("INVALID_INPUT", "malformed trace event")
-        stored = dict(event)
+        stored = _snapshot(event)
+        if not _valid_event(stored):
+            raise DefinitionError("INVALID_INPUT", "malformed trace event")
         event_id, run_id, kind = stored["event_id"], stored["run_id"], stored["kind"]
         if event_id in self._events:
             if self._events[event_id] != stored:
@@ -165,7 +176,7 @@ class TraceStore:
 
     def query(self, run_id: str, *, scope: Scope) -> list[dict[str, Any]]:
         self._owned_run(run_id, scope)
-        return [dict(event) for event in self._events.values() if event["run_id"] == run_id]
+        return [_snapshot(event) for event in self._events.values() if event["run_id"] == run_id]
 
     def summarize(self, run_id: str, *, scope: Scope) -> dict[str, Any]:
         run = self._owned_run(run_id, scope)
@@ -187,7 +198,7 @@ class TraceStore:
             "elapsed_ms": self._events[run.root_id]["elapsed_ms"],
             "input_tokens": total("input_tokens"),
             "output_tokens": total("output_tokens"),
-            "cost": costs[0] if len(costs) == 1 else None,
+            "cost": dict(costs[0]) if len(costs) == 1 else None,
         }
 
     def export(self) -> str:

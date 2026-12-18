@@ -126,7 +126,7 @@ def experiment(question, infer, *, change=None, reverse=False):
         if reverse:
             kinds.reverse()
         catalog = [t for kind in kinds for t in client.list_tools(kind)["items"]]
-        message = prompt(question, catalog)
+        message = prompt(question, catalog, preserve_order=True)
         original = pins(catalog)
         rows = [{"id": t["id"], "version": t["version"]} for t in catalog]
         start = time.monotonic()
@@ -192,6 +192,7 @@ def experiment(question, infer, *, change=None, reverse=False):
             "change": change,
             "first_ms": first,
             "model_ms": duration,
+            "prompt_digest": sha256(message.encode()).hexdigest(),
         }
 
 
@@ -199,7 +200,7 @@ def main(model):
     """Use #87's offline runner unchanged. The scoring key is outside the model input."""
     import subprocess
 
-    engine_path = Path(__file__).resolve().parents[2] / "order/lab/choice.mjs"
+    engine_path = Path(__file__).with_name("choice.mjs")
     cases = [
         ("查询物料 N82 的当前可分配库存。", "inventory.lookup", "N82"),
         ("帮我查工单 C7 的状态。", "ticket.lookup", "C7"),

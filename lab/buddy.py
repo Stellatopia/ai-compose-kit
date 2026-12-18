@@ -5,6 +5,7 @@ from copy import deepcopy
 from hashlib import sha256
 from threading import Lock
 from types import MappingProxyType
+from typing import ClassVar
 
 from s01 import selection
 from s02 import SCOPE, _event, invoke
@@ -14,8 +15,24 @@ from ai_compose_kit.telemetry import TraceStore
 TRAILS = MappingProxyType({"Aster": "Amber trail, 812 m", "Birch": "Violet trail, 706 m"})
 
 
+class _Request:
+    def __init__(self, fingerprint):
+        self.lock = Lock()
+        self.fingerprint = fingerprint
+        self.done = False
+        self.started = False
+
+
 class Session:
     """Retain consumed IDs for the lifetime of this trusted local session."""
+
+    # Shared by trusted local sessions, never across credentials. Do not evict a live key.
+    _requests: ClassVar[dict] = {}
+    _guard = Lock()
+
+    def execute(self, run_id, raw, rows, client, adapter=None, *, call_id="lookup"):
+        """Retryable boundary. Explicit Run handles still allow a single consumption."""
+        return Run(run_id, replay=True).execute(raw, rows, client, adapter, call_id=call_id)
 
     def __init__(self):
         self._runs = {}
@@ -24,12 +41,13 @@ class Session:
     def run(self, run_id):
         with self._lock:
             if run_id not in self._runs:
-                self._runs[run_id] = Run(run_id)
+                self._runs[run_id] = Run(run_id, replay=True)
             return self._runs[run_id]
 
 
 class Run:
-    def __init__(self, run_id):
+    def __init__(self, run_id, replay=False):
+        self.replay = replay
         self.lock = Lock()
         self.run_id = run_id
         self.trace = TraceStore(SCOPE)
@@ -37,11 +55,44 @@ class Run:
         self.executions = 0
         self.finished = False
 
-    def execute(self, raw, rows, client, adapter=None):
+    def execute(self, raw, rows, client, adapter=None, *, call_id="lookup"):
         with self.lock:
             if self.finished:
                 raise ValueError("run already consumed")
             self.finished = True
+        if not self.replay:
+            return self._perform(raw, rows, client, adapter)
+        if any(type(v) is not str or not v.strip() for v in (call_id, self.run_id)):
+            raise ValueError("invalid request identity")
+        proposal = selection(raw, rows)
+        if not proposal:
+            return self._perform(raw, rows, client, adapter)
+        identity = (client.port, sha256(client.capability.encode()).digest(), self.run_id, call_id)
+        fingerprint = sha256(json.dumps(proposal, sort_keys=True).encode()).digest()
+        with Session._guard:
+            slot = Session._requests.setdefault(identity, _Request(fingerprint))
+        with slot.lock:
+            if fingerprint != slot.fingerprint:
+                raise ValueError("conflicting request")
+            if slot.started:
+                # Revalidate current definition and privileges. No second adapter call.
+                from s02 import authorize_request
+
+                authorize_request(client, proposal["id"], proposal["version"], proposal["args"])
+                if not slot.done:
+                    raise ValueError("previous outcome unknown")
+                self.chosen = deepcopy(slot.chosen)
+                self.trace = slot.trace
+                self.executions = slot.executions
+                return deepcopy(slot.value)
+            slot.started = True
+            value = self._perform(raw, rows, client, adapter)
+            slot.value, slot.chosen = deepcopy(value), deepcopy(self.chosen)
+            slot.trace, slot.executions = self.trace, self.executions
+            slot.done = True
+            return value
+
+    def _perform(self, raw, rows, client, adapter):
         choice = selection(raw, rows)
         if not choice:
             # An abstention is the bare word null, allowing the whitespace of JSON around it.

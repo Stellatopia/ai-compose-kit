@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import client as client_module
 from buddy import Run
 from client import Client
+from order_audit import TOOLS
 
 SECRET = "synthetic-private-detail-7f3a"
 PROPOSAL = json.dumps({"id": "inventory.lookup", "version": 1, "args": {"sku": "R77"}})
@@ -303,9 +304,7 @@ class ThroughRun(ClientCase):
     def test_a_valid_catalog_still_authorizes_and_calls(self):
         adapter = mock.Mock(return_value="synthetic")
         run = Run("m16-run-ok")
-        inventory = [
-            {"id": "inventory.lookup", "type": "inventory", "version": 1} | tool(0, id="inventory.lookup")
-        ]
+        inventory = [next(t for t in TOOLS if t["id"] == "inventory.lookup")]
         with serving(pages(1, inventory)):
             result = run.execute(PROPOSAL, ROWS, self.client(), adapter)
         self.assertEqual(result, "synthetic")
