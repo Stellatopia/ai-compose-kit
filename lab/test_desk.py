@@ -197,3 +197,45 @@ def test_scoped_evidence(context, monkeypatch, kind, old, new):
     with pytest.raises(ToolInvokeError, match="SCOPE_MISMATCH"):
         desk.bind(db, o.library, kind, new, c)
     assert calls == [o.library]
+
+
+@pytest.mark.parametrize("kind,scope", [("inventory", "W9"), ("ticket", "Q4")])
+def test_rejected_binding_never_enters_adapter(context, monkeypatch, kind, scope):
+    import desk
+
+    db, o, c = context
+    o.library = "49dab4f3-2848-4e44-9301-fa80b4882255"
+    invoked = []
+    original = desk.lookup
+
+    def observe(*args):
+        invoked.append(True)
+        return original(*args)
+
+    monkeypatch.setattr(desk, "lookup", observe)
+
+    def model(*_):
+        key = "sku" if kind == "inventory" else "ticket_id"
+        return json.dumps({"id": kind + ".lookup", "version": c.version, "args": {key: "E71"}}), 1
+
+    q = "查 E71 的库存" if kind == "inventory" else "查工单 E71 的当前状态"
+    for error in ("LIBRARY_UNBOUND", "SCOPE_MISMATCH"):
+        o.run = "bare" + kind + error[:3]
+        if error == "SCOPE_MISMATCH":
+            desk.bind(db, o.library, kind, scope, c)
+            listing = c.list_tools
+
+            def changed(k, listing=listing):
+                page = listing(k)
+                if k == kind:
+                    page["items"][0]["attributes"]["warehouse" if kind == "inventory" else "queue"] = (
+                        "W1" if kind == "inventory" else "Q8"
+                    )
+                return page
+
+            c.list_tools = changed
+            c.version = 2
+        response = desk.ask(db, o, c, q, model)
+        assert response.get("error") == error
+        assert response["calls"] == 0 and not invoked
+        assert desk.ask(db, o, c, q, model)["calls"] == 0 and not invoked

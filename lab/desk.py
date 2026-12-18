@@ -286,6 +286,12 @@ def ask(db, opts, client, question, model_call=infer):
             code = chosen["args"][CONTRACTS[tool][1]]
             receipt["tool"] = {"id": tool, "version": chosen["version"]}
 
+            if opts.library:
+                # A known denial must not start an adapter action. Recheck in
+                # lookup as well in case the catalog changes while dispatching.
+                kind = CONTRACTS[tool][0]
+                binding(db, opts.library, kind, location(client, kind, chosen["version"]))
+
             def read(name, version, args):
                 data = lookup(db, opts, name, code, client, version)
 

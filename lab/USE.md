@@ -54,3 +54,5 @@ buddy --library "$LIB" ask '请查物料 K38 的当前可用库存。'
 ```
 
 Binding records a local owner assertion about an ID, not a content or existence check. A binding requires current invocation permission and the expected warehouse or queue. It cannot be changed to another scope. Reads and replays recheck the current grant and compare scope before contacting the library. Use a separate library for a different scope. Earlier libraries require the same explicit binding. Keep the private client state. Model calls sharing one local file are serialized using an advisory lock with a finite wait on Linux.
+
+A missing or mismatched library binding is rejected before starting the adapter. Such a rejection records zero calls. An authorization change during a started action can still invalidate the result.
