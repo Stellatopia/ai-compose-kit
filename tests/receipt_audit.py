@@ -95,10 +95,17 @@ def audit(result):
     last = "fresh"
     for expected_id, (event, record, decision) in enumerate(zip(events, records, decisions, strict=True), 1):
         action, feedback = decision
+        outcome = record.get("outcome") if type(record) is dict else None
         if (
             not allowed_action(last, action)
             or not valid_feedback(action, feedback)
-            or set(record) != {"run_id", "call_id", "sku", "region", "cursor", "limit"}
+            or set(record) != {"run_id", "call_id", "sku", "region", "cursor", "limit", "outcome"}
+            or type(outcome) is not list
+            or len(outcome) != 3
+            or type(outcome[0]) is not str
+            or type(outcome[1]) is not int
+            or type(outcome[2]) is not bool
+            or not reader_outcome(*outcome, feedback)
             or type(record["call_id"]) is not int
             or type(record["limit"]) is not int
             or record["cursor"] == ""
@@ -141,12 +148,8 @@ def audit(result):
                 "elapsed_ms": event["previous_ms"],
             }
         )
-    if not valid_stop(result["stop"], result["hit"], last):
-        raise ValueError("inconsistent stop")
-    terminal = trace["events"][-1]["state"]
-    expected = {"done": "ok", "invalid": "rejected"}.get(result["stop"], "denied")
-    if terminal != expected:
-        raise ValueError("inconsistent terminal event")
+    if not terminal_read(result["stop"], trace["events"][-1]["state"], result["hit"], last == "done"):
+        raise ValueError("inconsistent stop or terminal event")
     return report
 
 
@@ -161,11 +164,22 @@ def valid_feedback(action, feedback):
     )
 
 
-def valid_stop(stop, hit, last):
+def reader_outcome(status, rows, more, feedback):
+    return (status, rows, more, feedback) in (
+        ("ok", 1, False, "done"),
+        ("ok", 1, True, "more"),
+        ("ok", 0, False, "empty"),
+        ("too_large", 0, False, "too_large"),
+    )
+
+
+def terminal_read(stop, state, hit, completed):
     if stop == "done":
-        return hit is True and last == "done"
-    if stop == "invalid" or stop == "revoked" or stop == "stale" or stop == "cancelled":
-        return hit is False and last != "done"
+        return state == "ok" and hit is True and completed is True
+    if stop == "invalid":
+        return state == "rejected" and hit is False and completed is False
+    if stop in ("revoked", "cancelled", "stale", "auth_timeout", "auth_unavailable"):
+        return state == "denied" and hit is False and completed is False
     return False
 
 

@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from http.client import HTTPException
 from pathlib import Path
 
 from model_pages import model_pages
@@ -69,9 +70,17 @@ def exercise(scenario, decide, *, gate=None, at=None, preflight=None, streaming=
         trace.step(step, "validated", ms())
         change = gate if step == at else None
         allowed = admit_read(change != "revoked", change == "cancelled", change != "stale", step <= 3)
-        if allowed and preflight is not None and preflight() is not True:
-            change = "revoked"
-            allowed = False
+        if allowed and preflight is not None:
+            try:
+                allowed = preflight() is True
+                if not allowed:
+                    change = "revoked"
+            except PermissionError:
+                allowed, change = False, "revoked"
+            except TimeoutError:
+                allowed, change = False, "auth_timeout"
+            except (OSError, HTTPException):
+                allowed, change = False, "auth_unavailable"
         trace.step(step, "authorized" if allowed else "denied", ms())
         if not allowed:
             stopped = change or "budget"
