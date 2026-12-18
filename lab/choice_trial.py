@@ -81,9 +81,12 @@ def _grounded(question, choice):
 _CODE = re.compile(r"[A-Z][0-9]{1,8}")
 
 
+# A negative clause can precede the action, follow it, or omit the verb entirely.
+# Only a separately scoped target or a validated temporal correction can survive.
+_CLAUSES = re.compile(r"[,，;；。！？!?\n]")
 _CANCEL = re.compile(
-    r"取消|停止|(?:请勿|不要|不用|无需|别|禁止|暂不|不必)[^，。！？,;；!?\n]*(?:查|执行)"
-    r"|不查|do\s+not\s+(?:look\s*up|query|check)|cancel\s+(?:the\s+)?(?:query|lookup)",
+    r"取消|撤销|停止|终止|中止|作废|禁止|放弃|无需|无须|毋须|勿|别|不"
+    r"|\b(?:cancel|abort|stop|never|not|don['’]t)\b",
     re.IGNORECASE,
 )
 _DOMAIN = {
@@ -123,7 +126,7 @@ def _explicit_other(part, clauses, tool, target):
 
 def _intent_denial(scope, tool, target):
     """Veto cancellation or a conflicting domain. Never infer the tool from the ID."""
-    clauses = re.split(r"[,，;；。！？!?\n]", scope)
+    clauses = _CLAUSES.split(scope)
     domains = set()
     for part in clauses:
         if _cancelled(part):
@@ -149,12 +152,12 @@ def capability_denial(question, choice, *, legacy_veto=False):
     if not legacy_veto and choice["id"] in CAPABILITIES:
         target = choice["args"][CONTRACTS[choice["id"]][1]]
         codes = set(re.findall(r"(?<![A-Za-z0-9_-])[A-Z][0-9]{1,8}(?![A-Za-z0-9_-])", question))
-        clauses = re.split(r"[,，;；。]", question)
+        clauses = _CLAUSES.split(question)
         excluded = set()
         for clause in clauses:
             if _explicit_other(clause, clauses, choice["id"], target):
                 continue
-            if _cancelled(clause) or re.search("排除|忽略|不是", clause):
+            if _cancelled(clause) or re.search("排除|忽略", clause):
                 excluded.update(_CODE.findall(clause))
         # Only unambiguous, explicitly narrowed targets may survive a multi-code question.
         if target in excluded or (
@@ -162,7 +165,9 @@ def capability_denial(question, choice, *, legacy_veto=False):
             and (
                 codes - excluded != {target}
                 or not any(
-                    re.search(r"只查|只看|仅查|仅查询", part) and _CODE.findall(part) == [target]
+                    re.search(r"只查|只看|仅查|仅查询", part)
+                    and not _cancelled(part)
+                    and _CODE.findall(part) == [target]
                     for part in clauses
                 )
             )
