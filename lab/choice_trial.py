@@ -37,7 +37,7 @@ def bound_attributes(kind, keys):
     return False
 
 
-def prompt(question, tools):
+def prompt(question, tools, *, compact=False):
     """Render only the caller's already scoped inventory/ticket definitions."""
     seen = set()
     for item in tools:
@@ -76,6 +76,27 @@ def prompt(question, tools):
         ):
             raise ValueError("incompatible tool")
     catalog = [dict(item, provides=CAPABILITIES[item["id"]]) for item in sorted(tools, key=lambda t: t["id"])]
+    if compact:
+        # Project only validated, visible entries. The model never sees the answer key.
+        choices = [
+            {
+                "provides": item["provides"],
+                "id": item["id"],
+                "version": item["version"],
+                "args": {CONTRACTS[item["id"]][1]: "<编号>"},
+            }
+            for item in catalog
+        ]
+        return (
+            "先判断用户最终要查的属性。背景中提到或明确排除的对象不是查询目标。"
+            "只匹配下列 provides，再把目标对象的编号填入对应 args。"
+            "当前数量也叫库存余量，当前状态也叫办理进度。"
+            "没有对应能力、缺少明确目标、询问历史或其他属性时只输出 null。"
+            "命中时只输出一个含 id、version、args 的 JSON 对象，不输出 provides 或解释。\n"
+            + json.dumps(choices, ensure_ascii=False)
+            + "\n问题："
+            + question
+        )
     return (
         '按用户所问属性选择一个可用工具，输出 {"id":工具ID,"version":版本整数,"args":参数对象}。'
         "工具只有 provides 列出的能力。编号匹配但属性不支持时只输出 null。不要解释。\n"
@@ -85,9 +106,9 @@ def prompt(question, tools):
     )
 
 
-def trial(question, tools, infer, client, adapter, expected):
+def trial(question, tools, infer, client, adapter, expected, *, compact=False):
     """Measure the actual synthetic call before comparison with expected output."""
-    request = prompt(question, tools)
+    request = prompt(question, tools, compact=compact)
     rows = [{"id": t["id"], "version": t["version"]} for t in tools]
     start = monotonic()
     raw = infer(request)
