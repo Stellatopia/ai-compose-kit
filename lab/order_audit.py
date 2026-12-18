@@ -46,7 +46,7 @@ def code(value):
     return json.dumps(value, sort_keys=True) if value is not None else None
 
 
-def examine(cases, mode, infer):
+def examine(cases, mode, infer, *, require_target=False, records=None):
     if mode not in ("baseline", "standard", "compact", "verified"):
         raise ValueError("variant")
     report = {"mode": mode, "rows": []}
@@ -56,15 +56,26 @@ def examine(cases, mode, infer):
         proposals = []
         for n, (question, oracle) in enumerate(cases, 1):
             called = []
+            if records is not None:
+                row = records[len(report["rows"])]
+
+                def recorded(_, row=row):
+                    return row["raw"]
+
+                def review(_, row=row):
+                    return row["check_raw"]
+
+            else:
+                recorded = review = infer
 
             def adapter(name, version, args, seen=called):
                 seen.append({"id": name, "version": version, "args": args})
                 return "synthetic"
 
-            def ask(prompt, question=question, tools=tools):
+            def ask(prompt, question=question, tools=tools, recorded=recorded):
                 if mode == "baseline":
                     prompt = BASELINE + json.dumps(tools, ensure_ascii=False) + "\n问题：" + question
-                return infer(prompt)
+                return recorded(prompt)
 
             outcome = trial(
                 question,
@@ -74,7 +85,8 @@ def examine(cases, mode, infer):
                 adapter,
                 oracle,
                 compact=mode in ("compact", "verified"),
-                verify=infer if mode == "verified" else None,
+                verify=review if mode == "verified" else None,
+                require_target=require_target,
             )
             if len(called) != outcome["calls"]:
                 raise ValueError("adapter count")
@@ -98,7 +110,7 @@ def examine(cases, mode, infer):
     return report
 
 
-def run(path, modes):
+def run(path, modes, *, cases=CASES, require_target=False):
     with subprocess.Popen(
         ["node", str(Path(__file__).with_name("choice.mjs")), path],
         stdin=subprocess.PIPE,
@@ -117,7 +129,8 @@ def run(path, modes):
                 return message["raw"]
 
             for mode in modes:
-                print(json.dumps(examine(CASES, mode, infer), ensure_ascii=False), flush=True)
+                result = examine(cases, mode, infer, require_target=require_target)
+                print(json.dumps(result, ensure_ascii=False), flush=True)
         finally:
             engine.stdin.close()
             engine.wait(timeout=30)
