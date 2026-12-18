@@ -50,6 +50,23 @@ def _nonblank_str(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+# Trace producers map their source to a stable category rather than forwarding
+# response text. Identifiers are caller-generated correlation tokens, never labels.
+_SOURCES = ("native", "provider", "unavailable")
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+_CREDENTIAL = re.compile(
+    r"(?:^|[-_])(?:sk-|gh[pousr]_|github_pat_|xox[baprs]-|bearer|(?:AKIA|ASIA)[0-9A-Z]{16})", re.IGNORECASE
+)
+
+
+def _identifier(value: object) -> bool:
+    return type(value) is str and _ID.fullmatch(value) is not None and not _CREDENTIAL.search(value)
+
+
+def _source(value: object) -> bool:
+    return type(value) is str and value in _SOURCES
+
+
 def _count(value: object) -> bool:
     """A known count: a strict nonnegative integer. ``None`` is unknown; ``bool`` and floats are not counts."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
@@ -58,7 +75,7 @@ def _count(value: object) -> bool:
 def _valid_usage(usage: object) -> bool:
     if usage is None:
         return True
-    if not isinstance(usage, Mapping) or set(usage) != USAGE_FIELDS or not _nonblank_str(usage["source"]):
+    if not isinstance(usage, Mapping) or set(usage) != USAGE_FIELDS or not _source(usage["source"]):
         return False
     return all(usage[key] is None or _count(usage[key]) for key in ("input_tokens", "output_tokens"))
 
@@ -73,7 +90,7 @@ def _valid_cost(cost: object) -> bool:
         and _AMOUNT.fullmatch(cost["amount"]) is not None
         and isinstance(cost["currency"], str)
         and _CURRENCY.fullmatch(cost["currency"]) is not None
-        and _nonblank_str(cost["source"])
+        and _source(cost["source"])
     )
 
 
@@ -84,7 +101,9 @@ def _valid_event(event: object) -> bool:
     version = event["schema_version"]
     if not _count(version) or version != SCHEMA_VERSION:  # strict integer 1; True is not 1
         return False
-    if not _nonblank_str(event["event_id"]) or not _nonblank_str(event["run_id"]):
+    if not _identifier(event["event_id"]) or not _identifier(event["run_id"]):
+        return False
+    if event["parent_id"] is not None and not _identifier(event["parent_id"]):
         return False
     if event["kind"] not in KINDS or event["status"] not in STATUSES:
         return False
@@ -94,7 +113,10 @@ def _valid_event(event: object) -> bool:
     if not _count(event["elapsed_ms"]):
         return False
     error = event["error"]
-    if not (error is None or (isinstance(error, str) and _ERROR_CODE.fullmatch(error))):
+    if not (
+        error is None
+        or (type(error) is str and _ERROR_CODE.fullmatch(error) and not _CREDENTIAL.search(error))
+    ):
         return False
     return _valid_usage(event["usage"]) and _valid_cost(event["cost"])
 
