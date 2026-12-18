@@ -98,7 +98,7 @@ def examine(cases, mode, infer):
     return report
 
 
-def run(path):
+def run(path, modes):
     with subprocess.Popen(
         ["node", str(Path(__file__).with_name("choice.mjs")), path],
         stdin=subprocess.PIPE,
@@ -116,7 +116,7 @@ def run(path):
                     message = json.loads(engine.stdout.readline())
                 return message["raw"]
 
-            for mode in ("baseline", "standard", "compact", "verified"):
+            for mode in modes:
                 print(json.dumps(examine(CASES, mode, infer), ensure_ascii=False), flush=True)
         finally:
             engine.stdin.close()
@@ -124,4 +124,4 @@ def run(path):
 
 
 if __name__ == "__main__":
-    run(sys.argv[1])
+    run(sys.argv[1], sys.argv[2:] or ("baseline", "standard", "compact", "verified"))
