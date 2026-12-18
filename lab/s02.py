@@ -1,8 +1,11 @@
 # s02.py
 import hashlib
+import json
 import time
 
 from s01 import CONTRACTS, validate_tools
+
+from ai_compose_kit.telemetry import _identifier
 
 SCOPE = ("app", "owner-x")
 
@@ -29,11 +32,23 @@ def _event(event_id, run_id, kind, parent_id, digest, elapsed_ms, status, error)
     }
 
 
-def _record(trace, run_id, digest, started, tool_ms, status, error):
-    root = _event(
-        run_id + "-root", run_id, "run", None, digest, (time.monotonic() - started) * 1000, status, error
-    )
-    child = _event(run_id + "-tool", run_id, "tool", root["event_id"], digest, tool_ms, status, error)
+def event_ids(run_id, call_id=None):
+    """Check the telemetry contract before any side effects. Keep short legacy IDs."""
+    if not _identifier(run_id):
+        raise ValueError("run_id")
+    if call_id is None and len(run_id) <= 123:
+        return run_id + "-root", run_id + "-tool"
+    if call_id is not None and (type(call_id) is not str or not call_id.strip()):
+        raise ValueError("call_id")
+    # Length-safe pair encoding. Never log a caller's raw call ID.
+    key = json.dumps([run_id, call_id], ensure_ascii=True, separators=(",", ":"))
+    digest = hashlib.sha256(key.encode("ascii")).hexdigest()
+    return "root-" + digest, "tool-" + digest
+
+
+def _record(trace, run_id, ids, digest, started, tool_ms, status, error):
+    root = _event(ids[0], run_id, "run", None, digest, (time.monotonic() - started) * 1000, status, error)
+    child = _event(ids[1], run_id, "tool", root["event_id"], digest, tool_ms, status, error)
     trace.ingest(root, scope=SCOPE)
     trace.ingest(child, scope=SCOPE)
 
@@ -93,9 +108,8 @@ def authorize_request(client, tool_id, version, args):
     return key
 
 
-def invoke(client, run_id, tool_id, version, args, lookup, trace):
-    if not isinstance(run_id, str) or not run_id.strip():
-        raise ValueError("run_id")
+def invoke(client, run_id, tool_id, version, args, lookup, trace, *, call_id=None):
+    ids = event_ids(run_id, call_id)
     started = time.monotonic()
     tool_ms = 0.0
     status, error, result = "ok", None, None
@@ -113,12 +127,12 @@ def invoke(client, run_id, tool_id, version, args, lookup, trace):
         tool_ms = (time.monotonic() - call_started) * 1000
     except ToolInvokeError as exc:
         status, error = "failed", exc.code
-        _record(trace, run_id, digest, started, tool_ms, status, error)
+        _record(trace, run_id, ids, digest, started, tool_ms, status, error)
         raise
     except Exception:
         tool_ms = tool_ms or (time.monotonic() - started) * 1000
         status, error = "failed", "TOOL_ERROR"
-        _record(trace, run_id, digest, started, tool_ms, status, error)
+        _record(trace, run_id, ids, digest, started, tool_ms, status, error)
         raise
-    _record(trace, run_id, digest, started, tool_ms, status, error)
+    _record(trace, run_id, ids, digest, started, tool_ms, status, error)
     return result

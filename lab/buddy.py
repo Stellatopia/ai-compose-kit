@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import ClassVar
 
 from s01 import selection
-from s02 import SCOPE, _event, invoke
+from s02 import SCOPE, _event, event_ids, invoke
 
 from ai_compose_kit.telemetry import TraceStore
 
@@ -60,13 +60,14 @@ class Run:
             if self.finished:
                 raise ValueError("run already consumed")
             self.finished = True
-        if not self.replay:
-            return self._perform(raw, rows, client, adapter)
-        if any(type(v) is not str or not v.strip() for v in (call_id, self.run_id)):
+        if type(call_id) is not str or not call_id.strip():
             raise ValueError("invalid request identity")
+        event_ids(self.run_id, call_id)
+        if not self.replay:
+            return self._perform(raw, rows, client, adapter, call_id)
         proposal = selection(raw, rows)
         if not proposal:
-            return self._perform(raw, rows, client, adapter)
+            return self._perform(raw, rows, client, adapter, call_id)
         identity = (client.port, sha256(client.capability.encode()).digest(), self.run_id, call_id)
         fingerprint = sha256(json.dumps(proposal, sort_keys=True).encode()).digest()
         with Session._guard:
@@ -86,13 +87,13 @@ class Run:
                 self.executions = slot.executions
                 return deepcopy(slot.value)
             slot.started = True
-            value = self._perform(raw, rows, client, adapter)
+            value = self._perform(raw, rows, client, adapter, call_id)
             slot.value, slot.chosen = deepcopy(value), deepcopy(self.chosen)
             slot.trace, slot.executions = self.trace, self.executions
             slot.done = True
             return value
 
-    def _perform(self, raw, rows, client, adapter):
+    def _perform(self, raw, rows, client, adapter, call_id):
         choice = selection(raw, rows)
         if not choice:
             # An abstention is the bare word null, allowing the whitespace of JSON around it.
@@ -101,7 +102,7 @@ class Run:
             abstain = type(raw) is str and raw.strip(" \t\r\n") == "null"
             self.trace.ingest(
                 _event(
-                    self.run_id + "-root",
+                    event_ids(self.run_id, call_id)[0],
                     self.run_id,
                     "run",
                     None,
@@ -124,7 +125,14 @@ class Run:
             return TRAILS.get(key, "No trail found")
 
         return invoke(
-            client, self.run_id, choice["id"], choice["version"], choice["args"], lookup, self.trace
+            client,
+            self.run_id,
+            choice["id"],
+            choice["version"],
+            choice["args"],
+            lookup,
+            self.trace,
+            call_id=call_id,
         )
 
     def receipt(self):
