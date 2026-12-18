@@ -81,6 +81,35 @@ def _grounded(question, choice):
 _CODE = re.compile(r"[A-Z][0-9]{1,8}")
 
 
+_CANCEL = re.compile(
+    r"(?:请勿|不要|不用|无需|别|停止|禁止|取消|暂不|不必)(?:再|继续|帮我|进行)*查"
+    r"|取消[^，。；,;]*查询|不查|do\s+not\s+(?:look\s*up|query|check)|cancel\s+(?:the\s+)?(?:query|lookup)",
+    re.IGNORECASE,
+)
+_DOMAIN = {
+    "inventory.lookup": re.compile(r"库存|物料|货号|零件|余量|备货|\binventory\b|\bstock\b", re.IGNORECASE),
+    "ticket.lookup": re.compile(r"工单|服务单|办结|\bticket\b", re.IGNORECASE),
+}
+
+
+def _intent_denial(scope, tool, target):
+    """Veto explicit cancellation or a conflicting domain; never infer a tool from the ID."""
+    active = []
+    for part in re.split(r"[,，;；。！？!?\n]", scope):
+        part_ids = set(_CODE.findall(part))
+        if _CANCEL.search(part):
+            # A negation scoped to a different identifier cannot cancel the
+            # explicitly narrowed request. An unqualified stop applies globally.
+            if not part_ids or target in part_ids:
+                return "CANCELLED"
+            continue
+        active.append(part)
+    domains = {name for name, pattern in _DOMAIN.items() if any(pattern.search(p) for p in active)}
+    if domains and domains != {tool}:
+        return "CONFLICTING_TOOL"
+    return None
+
+
 def capability_denial(question, choice, *, legacy_veto=False):
     """Return a denial reason after selection and grounding. Never grant access."""
     from attribute_entry import solve as check_attributes
@@ -119,6 +148,10 @@ def capability_denial(question, choice, *, legacy_veto=False):
                 return "UNGROUNDED_TARGET"
         elif decision != "defer":
             return "UNSUPPORTED_ATTRIBUTE"
+    if not legacy_veto and choice["id"] in CAPABILITIES:
+        reason = _intent_denial(scope, choice["id"], target)
+        if reason:
+            return reason
     if check_attributes({"question": scope, "choice": choice}) != "defer":
         return "UNSUPPORTED_ATTRIBUTE"
     return None
