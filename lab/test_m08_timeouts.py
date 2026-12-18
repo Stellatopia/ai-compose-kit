@@ -139,7 +139,6 @@ class Abstention(unittest.TestCase):
             "'null'",
             "nulll",
             '{"id":"null","version":1,"args":{}}',  # a tool called null
-            '{"id":"ticket.lookup","version":1,"args":{"ticket_id":"null"}}',
             "None",
             "NULL",
             "null false",

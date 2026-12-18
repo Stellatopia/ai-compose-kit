@@ -106,13 +106,33 @@ def prompt(question, tools, *, compact=False):
     )
 
 
+def _elapsed(start):
+    """Milliseconds since ``start``, never negative."""
+    return max(0, round((monotonic() - start) * 1000))
+
+
+def _blocked(raw, error, ms, check=None):
+    """A sample stopped before any call. Both counts are always present, and so is the code."""
+    return {"verdict": "blocked", "raw": raw, "calls": 0, "successes": 0, "error": error, "ms": ms} | (
+        check or {}
+    )
+
+
 def trial(question, tools, infer, client, adapter, expected, *, compact=False, verify=None):
-    """Measure the actual synthetic call before comparison with expected output."""
+    """Measure the actual synthetic call before comparison with expected output.
+
+    A timeout of the inference or of the capability check keeps its sample instead of losing
+    it. Only a fixed code is reported, never the exception's own text, and nothing is retried.
+    """
     request = prompt(question, tools, compact=compact)
     rows = [{"id": t["id"], "version": t["version"]} for t in tools]
     start = monotonic()
-    raw = infer(request)
-    ms = round((monotonic() - start) * 1000)
+    try:
+        raw = infer(request)
+    except TimeoutError:
+        # There is no output, so raw is null. That is not a model abstention.
+        return _blocked(None, "INFERENCE_TIMEOUT", _elapsed(start))
+    ms = _elapsed(start)
     check = {}
     if verify is not None and (choice := selection(raw, rows)) is not None:
         # Optional experiment. This may veto a proposal but can never authorize it.
@@ -123,17 +143,13 @@ def trial(question, tools, infer, client, adapter, expected, *, compact=False, v
             "不匹配或不确定只输出 false，完全匹配只输出 true。\n" + json.dumps(data, ensure_ascii=False)
         )
         before = monotonic()
-        verdict = verify(review)
-        check = {"check_raw": verdict, "check_ms": round((monotonic() - before) * 1000)}
+        try:
+            verdict = verify(review)
+        except TimeoutError:
+            return _blocked(raw, "CHECK_TIMEOUT", ms, {"check_raw": None, "check_ms": _elapsed(before)})
+        check = {"check_raw": verdict, "check_ms": _elapsed(before)}
         if type(verdict) is not str or verdict.strip(" \t\n\r") != "true":
-            return {
-                "verdict": "blocked",
-                "raw": raw,
-                "calls": 0,
-                "error": "CAPABILITY_CHECK",
-                "ms": ms,
-                **check,
-            }
+            return _blocked(raw, "CAPABILITY_CHECK", ms, check)
     run = Run(str(uuid4()))
     invoked = []
     returned = []  # one entry per adapter call that came back

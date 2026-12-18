@@ -44,7 +44,10 @@ class Run:
             self.finished = True
         choice = selection(raw, rows)
         if not choice:
-            abstain = isinstance(raw, str) and raw.strip() == "null"
+            # An abstention is the bare word null, allowing the whitespace of JSON around it.
+            # Any other whitespace (a no-break space, an em space) or a quoted or embedded null
+            # is not one: it is a selection that cannot be used.
+            abstain = type(raw) is str and raw.strip(" \t\r\n") == "null"
             self.trace.ingest(
                 _event(
                     self.run_id + "-root",
