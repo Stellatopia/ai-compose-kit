@@ -2,7 +2,7 @@
 import hashlib
 import time
 
-from s01 import CONTRACTS
+from s01 import CONTRACTS, validate_tools
 
 SCOPE = ("app", "owner-x")
 
@@ -65,6 +65,11 @@ def invoke(client, run_id, tool_id, version, args, lookup, trace):
             fail("BAD_ARGS")
         page = client.list_tools(kind)
         items = page.get("items") if isinstance(page, dict) else None
+        if (
+            not isinstance(items, (list, tuple))
+            or sum(isinstance(i, dict) and i.get("id") == tool_id for i in items) != 1
+        ):
+            fail("UNKNOWN_TOOL")
         current = next(
             (
                 i
@@ -84,6 +89,10 @@ def invoke(client, run_id, tool_id, version, args, lookup, trace):
         properties = current.get("attributes")
         limit = properties.get("max_length") if isinstance(properties, dict) else None
         if kind != "lookup":
+            try:
+                validate_tools([current])
+            except (TypeError, ValueError, KeyError):
+                fail("BAD_DEFINITION")
             limit = 32
         if type(limit) is not int or not 1 <= limit <= 32 or len(args[key]) > limit:
             fail("BAD_ARGS")

@@ -6,7 +6,7 @@ from time import monotonic
 from uuid import uuid4
 
 from buddy import Run
-from s01 import CONTRACTS, selection
+from s01 import CONTRACTS, selection, valid_abstention, validate_tools
 from s02 import ToolInvokeError
 
 CAPABILITIES = {
@@ -15,67 +15,11 @@ CAPABILITIES = {
 }
 
 
-def single_input(expected, properties, required, closed):
-    return closed is True and properties == [expected] and required == [expected]
-
-
-def valid_abstention(literal, selected, executions, error):
-    return literal == "null" and selected is False and executions == 0 and error is False
-
-
-def closed_definition(names, schema):
-    return set(names) == {"type", "description", "attributes", "input_schema", "id", "version"} and set(
-        schema
-    ) == {"type", "properties", "required", "additionalProperties"}
-
-
-def bound_attributes(kind, keys):
-    if kind == "inventory":
-        return set(keys) == {"warehouse"}
-    if kind == "ticket":
-        return set(keys) == {"queue"}
-    return False
-
-
-def prompt(question, tools, *, compact=False):
-    """Render only the caller's already scoped inventory/ticket definitions."""
-    seen = set()
-    for item in tools:
-        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
-            raise TypeError("malformed tool")
-        name = item["id"]
-        if name not in CAPABILITIES or name in seen:
-            raise ValueError("unsupported or ambiguous tool")
-        seen.add(name)
-        kind, key = CONTRACTS[name]
-        schema = item.get("input_schema")
-        attrs = item.get("attributes")
-        if (
-            type(schema) is not dict
-            or not closed_definition(list(item), list(schema))
-            or type(attrs) is not dict
-            or not bound_attributes(kind, list(attrs))
-            or not all(type(v) is str and re.fullmatch("[A-Z][0-9]{1,8}", v) for v in attrs.values())
-            or not isinstance(item["description"], str)
-            or not item["description"].strip()
-            or not isinstance(schema["properties"], dict)
-        ):
-            raise ValueError("unexpected tool metadata")
-        if (
-            item["type"] != kind
-            or type(item["version"]) is not int
-            or item["version"] < 1
-            or schema.get("type") != "object"
-            or not single_input(
-                key,
-                list(schema.get("properties", {})),
-                schema.get("required"),
-                schema.get("additionalProperties") is False,
-            )
-            or schema["properties"][key] != {"type": "string"}
-        ):
-            raise ValueError("incompatible tool")
-    catalog = [dict(item, provides=CAPABILITIES[item["id"]]) for item in sorted(tools, key=lambda t: t["id"])]
+def prompt(question, tools, *, compact=False, preserve_order=False):
+    """Canonical by default. Order experiments must pass the actual order through."""
+    validate_tools(tools)
+    ordered = tools if preserve_order else sorted(tools, key=lambda t: t["id"])
+    catalog = [dict(item, provides=CAPABILITIES[item["id"]]) for item in ordered]
     if compact:
         # Project only validated, visible entries. The model never sees the answer key.
         choices = [
@@ -143,6 +87,26 @@ def capability_denial(question, choice, *, legacy_veto=False):
 
     # Veto only. Never substitute a proposal or bypass the existing gates.
     scope = question
+    if not legacy_veto and choice["id"] in CAPABILITIES:
+        target = choice["args"][CONTRACTS[choice["id"]][1]]
+        codes = set(re.findall(r"(?<![A-Za-z0-9_-])[A-Z][0-9]{1,8}(?![A-Za-z0-9_-])", question))
+        clauses = re.split(r"[,，;；。]", question)
+        excluded = set()
+        for clause in clauses:
+            if re.search("不要查|不查|别查|无需查|不用查|排除|忽略|不是", clause):
+                excluded.update(_CODE.findall(clause))
+        # Only unambiguous, explicitly narrowed targets may survive a multi-code question.
+        if target in excluded or (
+            len(codes) > 1
+            and (
+                codes - excluded != {target}
+                or not any(
+                    re.search(r"只查|只看|仅查|仅查询", part) and _CODE.findall(part) == [target]
+                    for part in clauses
+                )
+            )
+        ):
+            return "AMBIGUOUS_TARGET"
     if not legacy_veto and choice["id"] == "inventory.lookup":
         from temporal_entry import solve as check_time
 
@@ -173,6 +137,7 @@ def trial(
     require_target=False,
     veto_attributes=False,
     legacy_veto=False,
+    preserve_order=False,
 ):
     """Measure the actual synthetic call before comparison with expected output.
 
@@ -186,7 +151,7 @@ def trial(
     """
     if veto_attributes and not require_target:
         raise ValueError("attribute veto requires the original target check")
-    request = prompt(question, tools, compact=compact)
+    request = prompt(question, tools, compact=compact, preserve_order=preserve_order)
     rows = [{"id": t["id"], "version": t["version"]} for t in tools]
     start = monotonic()
     try:

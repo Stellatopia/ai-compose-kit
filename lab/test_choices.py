@@ -6,6 +6,7 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 from buddy import Run
+from order_audit import TOOLS
 from s01 import selection
 from s02 import ToolInvokeError
 
@@ -30,9 +31,7 @@ class Choices(unittest.TestCase):
         for case in (4, *range(6, 13)):
             with self.subTest(case=f"AI{case:02d}"):
                 client = Mock()
-                client.list_tools.return_value = {
-                    "items": [dict(row, type=row["id"].split(".")[0]) for row in ROWS]
-                }
+                client.list_tools.return_value = {"items": TOOLS}
                 client.authorize.return_value = True
                 d = choice(0)
                 if case == 4:

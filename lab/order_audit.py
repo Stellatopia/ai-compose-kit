@@ -89,6 +89,7 @@ def examine(
                 compact=mode in ("compact", "verified"),
                 verify=review if mode == "verified" else None,
                 require_target=require_target,
+                preserve_order=True,
                 veto_attributes=veto_attributes,
                 legacy_veto=legacy_veto,
             )

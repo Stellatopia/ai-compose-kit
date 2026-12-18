@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from buddy import Run
 from client import Client
+from order_audit import TOOLS
 from s02 import ToolInvokeError
 from test_choices import ROWS, choice
 
@@ -34,7 +35,7 @@ class AuthorizationBoundary(unittest.TestCase):
                 client = Client(1234, "synthetic")
                 response = io.BytesIO(data)
                 response.status = 200
-                page = {"items": [dict(ROWS[0], type="inventory")]}
+                page = {"items": [next(t for t in TOOLS if t["id"] == "inventory.lookup")]}
                 permitted = data == b'{"allowed":true}'
                 with (
                     patch("client.HTTPConnection") as http,

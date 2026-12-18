@@ -1,5 +1,6 @@
 """S01: trusted discovery of eligible tools, bound to an authenticated subject."""
 
+import re
 from http.client import HTTPException
 
 from ai_compose_kit.composition import select_tools, validate_manifest
@@ -16,6 +17,8 @@ def _listed(page, kind):
             continue
         tool_id, version = item.get("id"), item.get("version")
         if isinstance(tool_id, str) and tool_id and type(version) is int and version > 0:
+            if tool_id in rows:
+                return {}
             rows[tool_id] = version
     return rows
 
@@ -82,3 +85,64 @@ def selection(raw, candidates):
     if type(text) is not str or not text.strip() or len(text) > 32:
         return None
     return d
+
+
+def single_input(expected, properties, required, closed):
+    return closed is True and properties == [expected] and required == [expected]
+
+
+def valid_abstention(literal, selected, executions, error):
+    return literal == "null" and selected is False and executions == 0 and error is False
+
+
+def closed_definition(names, schema):
+    return set(names) == {"type", "description", "attributes", "input_schema", "id", "version"} and set(
+        schema
+    ) == {"type", "properties", "required", "additionalProperties"}
+
+
+def bound_attributes(kind, keys):
+    if kind == "inventory":
+        return set(keys) == {"warehouse"}
+    if kind == "ticket":
+        return set(keys) == {"queue"}
+    return False
+
+
+def validate_tools(tools):
+    seen = set()
+    for item in tools:
+        if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+            raise TypeError("malformed tool")
+        name = item["id"]
+        if name not in ("inventory.lookup", "ticket.lookup") or name in seen:
+            raise ValueError("unsupported or ambiguous tool")
+        seen.add(name)
+        kind, key = CONTRACTS[name]
+        schema = item.get("input_schema")
+        attrs = item.get("attributes")
+        if (
+            type(schema) is not dict
+            or not closed_definition(list(item), list(schema))
+            or type(attrs) is not dict
+            or not bound_attributes(kind, list(attrs))
+            or not all(type(v) is str and re.fullmatch("[A-Z][0-9]{1,8}", v) for v in attrs.values())
+            or not isinstance(item["description"], str)
+            or not item["description"].strip()
+            or not isinstance(schema["properties"], dict)
+        ):
+            raise ValueError("unexpected tool metadata")
+        if (
+            item["type"] != kind
+            or type(item["version"]) is not int
+            or item["version"] < 1
+            or schema.get("type") != "object"
+            or not single_input(
+                key,
+                list(schema.get("properties", {})),
+                schema.get("required"),
+                schema.get("additionalProperties") is False,
+            )
+            or schema["properties"][key] != {"type": "string"}
+        ):
+            raise ValueError("incompatible tool")
