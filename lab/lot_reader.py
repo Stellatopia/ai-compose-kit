@@ -6,6 +6,7 @@ from time import monotonic
 from uuid import uuid4
 
 from page_transition import next_state, start
+from run_stats import ObservedClient, measured, ms
 from s02 import ToolInvokeError, authorize_request, event_ids
 
 TOOL = "inventory.lookup"
@@ -111,6 +112,8 @@ def run(db, opts, client, region, sku, minimum, other, model, candidates, digest
     parent = None
     result = pointer = None
     clock = monotonic()
+    receipt.update(cost=None, usage=None, proposed=0)
+    client = ObservedClient(client, receipt)
     try:
         available = [t for t in candidates(client) if t["id"] == TOOL]
         if len(available) != 1 or available[0].get("attributes", {}).get("warehouse") != region:
@@ -121,6 +124,7 @@ def run(db, opts, client, region, sku, minimum, other, model, candidates, digest
         for pos in range(opts.budget):
             key = event_ids(rid, str(pos))[1]
             step = {
+                "attempt": pos + 1,
                 "call_id": key,
                 "parent": parent,
                 "feedback": feedback,
@@ -128,14 +132,15 @@ def run(db, opts, client, region, sku, minimum, other, model, candidates, digest
                 "authorized": False,
                 "started_ms": round(1000 * (monotonic() - clock)),
             }
+            step["gap_ms"] = step["started_ms"] - receipt["steps"][-1]["finished_ms"] if pos else None
             receipt["steps"].append(step)
-            mark = monotonic()
             message = "Fresh request" if feedback == "fresh" else "Last tool response: " + feedback
-            decision, first = model(opts.model, "查询指定物料的可用数量. " + message, pages=True)
+            decision = measured(step, model, opts.model, "查询指定物料的可用数量. " + message, pages=True)
             action = decision.strip()
-            step.update(first_ms=first, model_ms=round(1000 * (monotonic() - mark)))
+
             if action != state["expected"]:
                 raise ToolInvokeError("INVALID_ACTION")
+            receipt["proposed"] += 1
             step["action"] = action
             if stamp != current():
                 raise ToolInvokeError("DATA_CHANGED")
@@ -143,8 +148,10 @@ def run(db, opts, client, region, sku, minimum, other, model, candidates, digest
             authorize_request(client, TOOL, version, {"sku": state["sku"]})
             step.update(authorized=True, authorization_ms=round(1000 * (monotonic() - mark)))
             mark = monotonic()
+            step["tool_started_ms"] = ms(clock)
             feedback, cursor, result = read(db, rid, key, region, state, int(minimum))
             step.update(result=feedback, tool_ms=round(1000 * (monotonic() - mark)))
+            step["finished_ms"] = ms(clock)
             parent = key
             stop, state = next_state(
                 state,
@@ -167,6 +174,8 @@ def run(db, opts, client, region, sku, minimum, other, model, candidates, digest
         receipt.update(
             status="blocked", error=exc.code if isinstance(exc, ToolInvokeError) else type(exc).__name__
         )
+    if receipt["steps"]:
+        receipt["steps"][-1].setdefault("finished_ms", ms(clock))
     receipt["calls"] = db.execute("SELECT COUNT(*) FROM page_reads WHERE run=?", (rid,)).fetchone()[0]
     receipt["elapsed_ms"] = round(1000 * (monotonic() - clock))
     with db:

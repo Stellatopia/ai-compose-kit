@@ -16,6 +16,8 @@ from uuid import uuid4
 from buddy import Session, VisibleResult
 from choice_trial import CAPABILITIES, _domains, _grounded, capability_denial, prompt
 from client import Client
+from run_stats import ObservedClient, measured, ms
+from run_stats import mark as record_time
 from s01 import CONTRACTS, discover, selection
 from s02 import ToolInvokeError, event_ids
 
@@ -49,18 +51,28 @@ def infer(model, message, *, pages=False):
     """Never inherit caller credentials in the node process."""
     # Serialize CPU inference per local GGUF, including Lore and other processes.
     with model.open("rb") as f:
-        deadline = monotonic() + 180
+        enqueued = monotonic()
+        deadline = enqueued + 180
         while True:
             try:
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
             except BlockingIOError:
                 if monotonic() >= deadline:
+                    record_time("queue_ms", enqueued)
                     raise ToolInvokeError("MODEL_BUSY") from None
                 sleep(0.1)
-        if hashlib.file_digest(f, "sha256").hexdigest() != PIN:
+        record_time("queue_ms", enqueued)
+        check = monotonic()
+        fingerprint = hashlib.file_digest(f, "sha256").hexdigest()
+        record_time("checksum_ms", check)
+        if fingerprint != PIN:
             raise ValueError("model checksum")
-        return _generate(model, message, pages)
+        start = monotonic()
+        try:
+            return _generate(model, message, pages)
+        finally:
+            record_time("process_ms", start)
 
 
 def _generate(model, message, pages):
@@ -258,6 +270,8 @@ def ask(db, opts, client, question, model_call=infer):
     start = monotonic()
     pointer = None
     result = None
+    client = ObservedClient(client, receipt)
+    receipt.update(proposed=0, adapter_ms=None, adapter_started_ms=None)
     run = Session().run(rid)
     try:
         tools = candidates(client)
@@ -268,8 +282,7 @@ def ask(db, opts, client, question, model_call=infer):
         mark = monotonic()
         message = prompt(question, tools, preserve_order=True).replace("<|", "< |")
         receipt.update(model_started_ms=round((mark - start) * 1000), prompt_bytes=len(message.encode()))
-        raw, first = model_call(opts.model, message)
-        receipt.update(first_ms=first, model_ms=round((monotonic() - mark) * 1000))
+        raw = measured(receipt, model_call, opts.model, message)
         mark = monotonic()
         chosen = selection(raw, rows)
         receipt["validation_ms"] = round((monotonic() - mark) * 1000)
@@ -278,6 +291,7 @@ def ask(db, opts, client, question, model_call=infer):
             run.execute(raw, rows, client)
         else:
             tool = chosen["id"]
+            receipt.update(proposed=1, proposed_tool=tool, argument_names=sorted(chosen["args"]))
             if not _grounded(question, chosen) or tool not in _domains(question):
                 raise ToolInvokeError("UNGROUNDED")
             reason = capability_denial(question, chosen)
@@ -293,7 +307,12 @@ def ask(db, opts, client, question, model_call=infer):
                 binding(db, opts.library, kind, location(client, kind, chosen["version"]))
 
             def read(name, version, args):
-                data = lookup(db, opts, name, code, client, version)
+                receipt["adapter_started_ms"] = ms(start)
+                began = monotonic()
+                try:
+                    data = lookup(db, opts, name, code, client, version)
+                finally:
+                    receipt["adapter_ms"] = ms(began)
 
                 def check(value):
                     return (

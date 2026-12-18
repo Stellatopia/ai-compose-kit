@@ -239,3 +239,47 @@ def test_rejected_binding_never_enters_adapter(context, monkeypatch, kind, scope
         assert response.get("error") == error
         assert response["calls"] == 0 and not invoked
         assert desk.ask(db, o, c, q, model)["calls"] == 0 and not invoked
+
+
+def test_query_timeline_contains_no_question_or_identifier(context, monkeypatch):
+    import time
+
+    import desk
+
+    db, o, c = context
+    o.run = "timings"
+
+    def slow(*args):
+        time.sleep(0.025)
+        return {"value": 4, "revision": 1, "scope": "W9"}
+
+    monkeypatch.setattr(desk, "lookup", slow)
+    result = ask(db, o, c, "查一下 E71 的库存", select)
+    assert result["status"] == "found"
+    payload = db.execute("SELECT receipt FROM runs").fetchone()[0]
+    assert not any(s in payload for s in ("E71", c.capability, "查一下", "W9"))
+    metrics = json.loads(payload)
+    assert metrics["proposed"] == 1 and metrics["calls"] == 1
+    assert metrics["adapter_ms"] >= 20 and metrics["authorization_checks"] >= 1
+    assert metrics["adapter_started_ms"] >= metrics["model_started_ms"]
+    assert metrics["argument_names"] == ["sku"]
+    assert metrics["queue_ms"] is None and metrics["cost"] is None
+
+
+def test_multistep_timing_and_failed_model(context):
+    db, o, c = context
+    o.run = "step-timings"
+    add(db, "W9", "P5", "L1", "10")
+    response = pages(context, ["START"])
+    step = response["steps"][0]
+    assert step["attempt"] == 1 and step["finished_ms"] >= step["started_ms"]
+    assert step["tool_started_ms"] >= step["started_ms"]
+    assert step["gap_ms"] is None and step["queue_ms"] is None
+    o.run = "fail-model"
+
+    def broken(*_):
+        raise TimeoutError("secret input")
+
+    failed = ask(db, o, c, "查一下 E71 的库存", broken)
+    assert failed["calls"] == 0 and failed["model_ms"] >= 0 and failed["error"] == "TimeoutError"
+    assert "secret input" not in json.dumps(failed)
