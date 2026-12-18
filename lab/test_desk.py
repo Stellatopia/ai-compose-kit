@@ -118,3 +118,37 @@ def test_budget(context):
     o.run = "new"
     o.budget = 1
     assert pages(context, ["START"], ["P6"])["status"] == "budget"
+
+
+@pytest.mark.parametrize(
+    "kind,field,before,after,value",
+    [("inventory", "warehouse", "W9", "W1", 45), ("ticket", "queue", "Q4", "Q9", "assigned")],
+)
+def test_current_location(context, kind, field, before, after, value):
+    db, o, client = context
+    o.run = "before" + kind
+    original = client.list_tools
+
+    def listing(key):
+        page = original(key)
+        if key == kind and client.version == 2:
+            page["items"][0]["attributes"][field] = after
+        return page
+
+    client.list_tools = listing
+
+    def model(*_):
+        key = "sku" if kind == "inventory" else "ticket_id"
+        return json.dumps({"id": kind + ".lookup", "version": client.version, "args": {key: "E71"}}), 1
+
+    question = "查 E71 的库存" if kind == "inventory" else "查工单 E71 的当前状态"
+    put(db, kind, "E71", str(value))
+    first = ask(db, o, client, question, model)
+    assert first["result"] is not None, first.get("error")
+    assert first["result"]["value"] == value
+    client.version = 2
+    o.run = "after" + kind
+    assert ask(db, o, client, question, model)["status"] == "empty"
+    put(db, kind, "E71", str(value), scope=after)
+    o.run = "filled" + kind
+    assert ask(db, o, client, question, model)["result"]["scope"] == after

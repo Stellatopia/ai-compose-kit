@@ -21,7 +21,7 @@ buddy ask '明天会下雨吗？'
 
 A lookup accepts one uppercase letter and 1–8 digits. An unavailable value, refusal, invalid model output, and a tool returning data have distinct statuses. Use a new run ID for a new request. A repeated ID either returns its still-visible result or a refusal. An interrupted pending execution never restarts silently. The receipt omits raw prompts and result values. The private database includes records, request fingerprints and pointers, so it must remain local. Timing includes subprocess startup. The first-token interval is measured inside generation. Unknown provider cost and token usage are null.
 
-With the Lore Library lab on PYTHONPATH and its API on port 17892, add `--library UUID` to ask about exact original lines such as `K38 allocation 31` or `P72 progress investigating`. A revision change or withdrawn citation can invalidate a receipt. Conflicting values in the retrieved evidence block the read. A finite search cannot establish global uniqueness. This path is for plain verified records, not extracted documents.
+With both the Lore Library repository root and its lab directory on PYTHONPATH and its API on port 17892, add `--library UUID` to ask about exact original lines such as `K38 allocation 31` or `P72 progress investigating`. A revision change or withdrawn citation can invalidate a receipt. Conflicting values in the retrieved evidence block the read. A finite search cannot establish global uniqueness. This path is for plain verified records, not extracted documents.
 
 ## Paged reads
 
@@ -38,3 +38,7 @@ Use the currently authorized warehouse, initially W9. Each lot has an ID and a n
 ## Verification
 
 Run `python3 -B -m pytest -q lab/test_desk.py` with the test dependencies. This exercises injected choices and durable storage. Run the commands above separately to check real inference. The seven scenario runner in registry_replay.py uses a synthetic permission store, separate from the persistent application. Native configuration import remains separate from executing a harness. No runtime migration or production approval is implied.
+
+## Scope and date checks
+
+The owner set command uses the currently authorized inventory warehouse or ticket queue from the service. The scope is part of the key for reads, writes, and replay. Database rows from older unscoped prototypes are preserved separately and cannot be served as scoped facts. Re-enter such synthetic rows explicitly in the intended warehouse or queue. The library reader uses a specified library as a separate source of truth with current applicability in UTC+08, including on replay. A library must contain data for a single intended domain. The host does not infer a warehouse from an unqualified text line. Install the matching Lore Library root and lab on the Python path for the dated reader.

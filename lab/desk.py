@@ -66,13 +66,33 @@ def infer(model, message, *, pages=False):
 
 def init(db):
     db.executescript("""
-    CREATE TABLE IF NOT EXISTS data(kind TEXT, code TEXT, value TEXT, revision INTEGER, PRIMARY KEY(kind,code));
+    CREATE TABLE IF NOT EXISTS scoped_data(kind TEXT, scope TEXT, code TEXT, value TEXT, revision INTEGER,
+            PRIMARY KEY(kind,scope,code));
     CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, fingerprint TEXT, receipt TEXT, pointer TEXT,
       created TEXT DEFAULT CURRENT_TIMESTAMP);
     """)
 
 
-def put(db, kind, code, value):
+def location(client, kind, version=None):
+    tool = kind + ".lookup"
+    items = [t for t in client.list_tools(kind)["items"] if t["id"] == tool]
+    if len(items) != 1:
+        raise ToolInvokeError("TOOL_DENIED")
+    current = items[0]
+    if version is not None and version != current["version"]:
+        raise ToolInvokeError("BAD_VERSION")
+    label = "warehouse" if kind == "inventory" else "queue"
+    scope = current["attributes"][label]
+    if not IDENT.fullmatch(scope) or not client.authorize(tool, current["version"]):
+        raise ToolInvokeError("TOOL_DENIED")
+    return scope
+
+
+def put(db, kind, code, value, *, scope=None):
+    if scope is None:
+        scope = {"inventory": "W9", "ticket": "Q4"}.get(kind)
+    if not scope or not IDENT.fullmatch(scope):
+        raise ValueError("invalid scope")
     if kind not in TYPES or not IDENT.fullmatch(code) or not 0 < len(value.strip()) <= 128:
         raise ValueError("invalid record")
     if kind == "inventory":
@@ -81,22 +101,25 @@ def put(db, kind, code, value):
         value = int(value)
     with db:
         db.execute(
-            "INSERT INTO data VALUES (?,?,?,1) ON CONFLICT(kind,code) DO UPDATE SET "
+            "INSERT INTO scoped_data VALUES (?,?,?,?,1) ON CONFLICT(kind,scope,code) DO UPDATE SET "
             "value=excluded.value, revision=revision+1",
-            (kind, code, json.dumps(value)),
+            (kind, scope, code, json.dumps(value)),
         )
-    return {"saved": code, "kind": kind}
+    return {"saved": code, "kind": kind, "scope": scope}
 
 
-def local(db, kind, code):
-    row = db.execute("SELECT value,revision FROM data WHERE kind=? AND code=?", (kind, code)).fetchone()
-    return {"value": json.loads(row[0]), "revision": row[1]} if row else {"value": None, "revision": None}
+def local(db, kind, code, scope):
+    row = db.execute(
+        "SELECT value,revision FROM scoped_data WHERE kind=? AND scope=? AND code=?", (kind, scope, code)
+    ).fetchone()
+    return {"value": json.loads(row[0]) if row else None, "revision": row[1] if row else None, "scope": scope}
 
 
 def source(port, library, kind, code, pointer=None):
+    from current_evidence import dated
     from query import fetch, query
 
-    req = fetch(port)
+    req = dated(fetch(port))
     tag = "allocation" if kind == "inventory" else "progress"
     prefix = f"{code} {tag} "
     root = f"/v1/libraries/{library}"
@@ -145,11 +168,16 @@ def source(port, library, kind, code, pointer=None):
     }
 
 
-def lookup(db, options, tool, code, pointer=None):
+def lookup(db, options, tool, code, client, version, pointer=None):
     kind = CONTRACTS[tool][0]
     if options.library:
-        return source(options.lore_port, options.library, kind, code, pointer)
-    return local(db, kind, code)
+        from query import QueryError
+
+        try:
+            return source(options.lore_port, options.library, kind, code, pointer)
+        except QueryError as exc:
+            raise ToolInvokeError(exc.kind.upper().replace("-", "_")) from None
+    return local(db, kind, code, location(client, kind, version))
 
 
 def resume(db, options, client, receipt, pointer):
@@ -160,7 +188,7 @@ def resume(db, options, client, receipt, pointer):
     t = receipt["tool"]
     if not client.authorize(t["id"], t["version"]):
         raise ToolInvokeError("TOOL_DENIED")
-    result = lookup(db, options, t["id"], pointer["code"], pointer)
+    result = lookup(db, options, t["id"], pointer["code"], client, t["version"], pointer)
     if digest(result) != pointer["hash"] or not client.authorize(t["id"], t["version"]):
         raise ToolInvokeError("RESULT_DENIED")
     return {**receipt, "replayed": True, "result": result}
@@ -224,10 +252,13 @@ def ask(db, opts, client, question, model_call=infer):
             receipt["tool"] = {"id": tool, "version": chosen["version"]}
 
             def read(name, version, args):
-                data = lookup(db, opts, name, code)
+                data = lookup(db, opts, name, code, client, version)
 
                 def check(value):
-                    return client.authorize(name, version) and lookup(db, opts, name, code, value) == value
+                    return (
+                        client.authorize(name, version)
+                        and lookup(db, opts, name, code, client, version, value) == value
+                    )
 
                 return VisibleResult(data, check)
 
@@ -266,7 +297,10 @@ def main(a):
         init(db)
         match a.command:
             case ["set", kind, code, value]:
-                return put(db, kind, code, value)
+                if a.library or kind not in TYPES:
+                    raise ValueError("local data only")
+                client = Client(a.port, a.token.read_text().strip())
+                return put(db, kind, code, value, scope=location(client, kind))
             case ["trace", rid]:
                 row = db.execute("SELECT receipt FROM runs WHERE id=?", (rid,)).fetchone()
                 if not row:
