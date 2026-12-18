@@ -8,13 +8,21 @@ from guard_audit import FRESH
 from order_audit import examine
 
 
-def compare(cases, old):
+def compare(cases, old, *, legacy_veto=False):
     mode = old["mode"]
     if mode not in ("standard", "verified") or len(old["rows"]) != 2 * len(cases):
         raise ValueError("incomplete input")
 
     def replay(enabled):
-        return examine(cases, mode, None, require_target=True, records=old["rows"], veto_attributes=enabled)
+        return examine(
+            cases,
+            mode,
+            None,
+            require_target=True,
+            records=old["rows"],
+            veto_attributes=enabled,
+            legacy_veto=legacy_veto,
+        )
 
     control = replay(False)
     for before, now in zip(old["rows"], control["rows"], strict=True):

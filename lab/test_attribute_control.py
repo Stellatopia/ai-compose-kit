@@ -54,7 +54,13 @@ class AttributeVeto(unittest.TestCase):
         stock = expected("inventory", "A32")
         cases = [("A32 昨天可用库存", None), ("A32 今天的库存，不是昨天的。", stock)]
         control = examine(cases, "standard", lambda _: json.dumps(stock), require_target=True)
-        report = compare(cases, control)
+        current = compare(cases, control)
+        for order in ("forward", "reverse"):
+            self.assertEqual(current[order]["after"]["calls"], 1)
+            self.assertEqual(current[order]["prevented"], [1])
+            self.assertEqual(current[order]["lost_valid"], [])
+        # The original frozen veto remains reproducible, including its false refusal.
+        report = compare(cases, control, legacy_veto=True)
         for order in ("forward", "reverse"):
             self.assertEqual(report[order]["before"]["calls"], 2)
             self.assertEqual(report[order]["after"]["calls"], 0)

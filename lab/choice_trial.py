@@ -149,6 +149,7 @@ def trial(
     verify=None,
     require_target=False,
     veto_attributes=False,
+    legacy_veto=False,
 ):
     """Measure the actual synthetic call before comparison with expected output.
 
@@ -179,7 +180,20 @@ def trial(
         from attribute_entry import solve as check_attributes
 
         # Veto only. Never substitute a proposal or bypass the existing gates.
-        if check_attributes({"question": question, "choice": choice}) != "defer":
+        scope = question
+        if not legacy_veto and choice["id"] == "inventory.lookup":
+            from temporal_entry import solve as check_time
+
+            decision = check_time({"question": question})
+            if decision == "current_exclusion":
+                # Only the known terminal correction is removable. Recheck the entire
+                # surviving request for price, absolute dates and the original target.
+                scope = question[: max(question.rfind("，"), question.rfind(","))]
+                if not _grounded(scope, choice):
+                    return _blocked(raw, "UNGROUNDED_TARGET", ms)
+            elif decision != "defer":
+                return _blocked(raw, "UNSUPPORTED_ATTRIBUTE", ms)
+        if check_attributes({"question": scope, "choice": choice}) != "defer":
             return _blocked(raw, "UNSUPPORTED_ATTRIBUTE", ms)
     if verify is not None and choice is not None:
         # Optional experiment. This may veto a proposal but can never authorize it.
