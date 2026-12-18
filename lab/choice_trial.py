@@ -136,20 +136,32 @@ def trial(question, tools, infer, client, adapter, expected, *, compact=False, v
             }
     run = Run(str(uuid4()))
     invoked = []
+    returned = []  # one entry per adapter call that came back
 
     def observed(name, version, args):
         invoked.append({"id": name, "version": version, "args": dict(args)})
-        return adapter(name, version, args)
+        result = adapter(name, version, args)
+        returned.append(True)
+        return result
 
+    timed_out = None
     try:
         run.execute(raw, rows, client, observed)
     except ToolInvokeError:
         pass
+    except TimeoutError:
+        # The sample is kept, not lost. Only a fixed code is reported: never the exception's own
+        # text, which may carry a detail of the adapter or of a credential command. Nothing is retried.
+        timed_out = "ADAPTER_TIMEOUT" if len(invoked) > len(returned) else "TIMEOUT"
     receipt = run.receipt()
-    calls = receipt["executions"]
-    error = receipt["events"][0]["error"]
+    calls = receipt["executions"]  # real attempts, whether or not the adapter came back
+    successes = len(returned)  # attempts the adapter answered
+    error = receipt["events"][0]["error"] if receipt["events"] else None
     literal = raw.strip(" \t\n\r") if type(raw) is str else ""
-    if valid_abstention(literal, run.chosen is not None, calls, error is not None):
+    if timed_out is not None:
+        verdict = "blocked"
+        error = timed_out
+    elif valid_abstention(literal, run.chosen is not None, calls, error is not None):
         verdict = "abstain" if expected is None else "false_refusal"
     elif run.chosen is None:
         verdict = "invalid"
@@ -157,4 +169,12 @@ def trial(question, tools, infer, client, adapter, expected, *, compact=False, v
         verdict = "blocked"
     else:
         verdict = "match" if invoked[0] == expected else "wrong_choice"
-    return {"verdict": verdict, "raw": raw, "calls": calls, "error": error, "ms": ms, **check}
+    return {
+        "verdict": verdict,
+        "raw": raw,
+        "calls": calls,
+        "successes": successes,
+        "error": error,
+        "ms": ms,
+        **check,
+    }

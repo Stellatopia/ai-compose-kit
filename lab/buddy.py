@@ -1,6 +1,7 @@
 """Single-use, scoped Buddy call. No dynamic code dispatch."""
 
 import json
+from copy import deepcopy
 from hashlib import sha256
 from threading import Lock
 from types import MappingProxyType
@@ -73,11 +74,15 @@ class Run:
         )
 
     def receipt(self):
+        """What this run recorded, as copies.
+
+        Changing a receipt, down to a nested event, changes neither the run nor a later receipt.
+        """
         return {
             "run_id": self.run_id,
-            "selection": self.chosen,
+            "selection": deepcopy(self.chosen),
             "executions": self.executions,
-            "events": self.trace.query(self.run_id, scope=SCOPE) if self.finished else [],
+            "events": deepcopy(self.trace.query(self.run_id, scope=SCOPE)) if self.finished else [],
         }
 
 
