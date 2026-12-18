@@ -1,6 +1,7 @@
 """Buddy CLI: explicit trusted discovery, local inference, bounded reads, durable receipts."""
 
 import argparse
+import fcntl
 import hashlib
 import json
 import os
@@ -9,7 +10,7 @@ import sqlite3
 import subprocess
 import sys
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from uuid import uuid4
 
 from buddy import Session, VisibleResult
@@ -46,9 +47,23 @@ def candidates(client):
 
 def infer(model, message, *, pages=False):
     """Never inherit caller credentials in the node process."""
+    # Serialize CPU inference per local GGUF, including Lore and other processes.
     with model.open("rb") as f:
+        deadline = monotonic() + 180
+        while True:
+            try:
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if monotonic() >= deadline:
+                    raise ToolInvokeError("MODEL_BUSY") from None
+                sleep(0.1)
         if hashlib.file_digest(f, "sha256").hexdigest() != PIN:
             raise ValueError("model checksum")
+        return _generate(model, message, pages)
+
+
+def _generate(model, message, pages):
     out = subprocess.run(
         ["node", str(Path(__file__).with_name("pages.mjs" if pages else "choice.mjs")), str(model.resolve())],
         input=json.dumps({"prompt": message}) + "\n",
@@ -66,6 +81,7 @@ def infer(model, message, *, pages=False):
 
 def init(db):
     db.executescript("""
+    CREATE TABLE IF NOT EXISTS bindings(library TEXT, kind TEXT, scope TEXT NOT NULL, PRIMARY KEY(library,kind));
     CREATE TABLE IF NOT EXISTS scoped_data(kind TEXT, scope TEXT, code TEXT, value TEXT, revision INTEGER,
             PRIMARY KEY(kind,scope,code));
     CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY, fingerprint TEXT, receipt TEXT, pointer TEXT,
@@ -86,6 +102,23 @@ def location(client, kind, version=None):
     if not IDENT.fullmatch(scope) or not client.authorize(tool, current["version"]):
         raise ToolInvokeError("TOOL_DENIED")
     return scope
+
+
+def binding(db, library, kind, scope):
+    row = db.execute("SELECT scope FROM bindings WHERE library=? AND kind=?", (library, kind)).fetchone()
+    if not row:
+        raise ToolInvokeError("LIBRARY_UNBOUND")
+    if row[0] != scope:
+        raise ToolInvokeError("SCOPE_MISMATCH")
+
+
+def bind(db, library, kind, expected, client):
+    if not library or kind not in TYPES or location(client, kind) != expected:
+        raise ToolInvokeError("SCOPE_MISMATCH")
+    with db:
+        db.execute("INSERT OR IGNORE INTO bindings VALUES (?,?,?)", (library, kind, expected))
+        binding(db, library, kind, expected)
+    return {"library": library, "kind": kind, "scope": expected}
 
 
 def put(db, kind, code, value, *, scope=None):
@@ -170,14 +203,16 @@ def source(port, library, kind, code, pointer=None):
 
 def lookup(db, options, tool, code, client, version, pointer=None):
     kind = CONTRACTS[tool][0]
+    scope = location(client, kind, version)
     if options.library:
+        binding(db, options.library, kind, scope)
         from query import QueryError
 
         try:
             return source(options.lore_port, options.library, kind, code, pointer)
         except QueryError as exc:
             raise ToolInvokeError(exc.kind.upper().replace("-", "_")) from None
-    return local(db, kind, code, location(client, kind, version))
+    return local(db, kind, code, scope)
 
 
 def resume(db, options, client, receipt, pointer):
@@ -296,6 +331,8 @@ def main(a):
     with sqlite3.connect(a.home / "buddy.sqlite") as db:
         init(db)
         match a.command:
+            case ["bind", kind, expected]:
+                return bind(db, a.library, kind, expected, Client(a.port, a.token.read_text().strip()))
             case ["set", kind, code, value]:
                 if a.library or kind not in TYPES:
                     raise ValueError("local data only")
@@ -330,7 +367,9 @@ def main(a):
                     raise ValueError("token and model required")
                 return ask(db, a, Client(a.port, a.token.read_text().strip()), question)
             case _:
-                raise ValueError("set, trace, ask, lot REGION SKU LOT QTY, stock REGION SKU MIN [ALTERNATE]")
+                raise ValueError(
+                    "bind KIND SCOPE, set, trace, ask, lot REGION SKU LOT QTY, stock REGION SKU MIN [ALTERNATE]"
+                )
 
 
 if __name__ == "__main__":

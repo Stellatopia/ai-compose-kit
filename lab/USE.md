@@ -42,3 +42,15 @@ Run `python3 -B -m pytest -q lab/test_desk.py` with the test dependencies. This 
 ## Scope and date checks
 
 The owner set command uses the currently authorized inventory warehouse or ticket queue from the service. The scope is part of the key for reads, writes, and replay. Database rows from older unscoped prototypes are preserved separately and cannot be served as scoped facts. Re-enter such synthetic rows explicitly in the intended warehouse or queue. The library reader uses a specified library as a separate source of truth with current applicability in UTC+08, including on replay. A library must contain data for a single intended domain. The host does not infer a warehouse from an unqualified text line. Install the matching Lore Library root and lab on the Python path for the dated reader.
+
+### Binding knowledge to a tool
+
+Before an original-line lookup the trusted owner must declare its business scope explicitly. For the initial definitions and a library identified by LIB:
+
+```bash
+buddy --library "$LIB" bind inventory W9
+buddy --library "$LIB" bind ticket Q4
+buddy --library "$LIB" ask '请查物料 K38 的当前可用库存。'
+```
+
+Binding records a local owner assertion about an ID, not a content or existence check. A binding requires current invocation permission and the expected warehouse or queue. It cannot be changed to another scope. Reads and replays recheck the current grant and compare scope before contacting the library. Use a separate library for a different scope. Earlier libraries require the same explicit binding. Keep the private client state. Model calls sharing one local file are serialized using an advisory lock with a finite wait on Linux.

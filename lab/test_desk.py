@@ -152,3 +152,48 @@ def test_current_location(context, kind, field, before, after, value):
     put(db, kind, "E71", str(value), scope=after)
     o.run = "filled" + kind
     assert ask(db, o, client, question, model)["result"]["scope"] == after
+
+
+@pytest.mark.parametrize("kind,old,new", [("inventory", "W9", "W1"), ("ticket", "Q4", "Q2")])
+def test_scoped_evidence(context, monkeypatch, kind, old, new):
+    import sys
+
+    import desk
+
+    db, o, c = context
+    o.library = "e68ed3df-80c3-41c8-9713-1c429f5eaba8"
+    calls = []
+    monkeypatch.setitem(sys.modules, "query", Options(QueryError=ValueError))
+
+    def read(*args):
+        calls.append(args[1])
+        return {"value": 13}
+
+    monkeypatch.setattr(desk, "source", read)
+
+    def lookup():
+        return desk.lookup(db, o, kind + ".lookup", "E71", c, c.version)
+
+    with pytest.raises(ToolInvokeError, match="LIBRARY_UNBOUND"):
+        lookup()
+    assert not calls
+    with pytest.raises(ToolInvokeError, match="SCOPE_MISMATCH"):
+        desk.bind(db, o.library, kind, new, c)
+    for _ in range(2):
+        assert desk.bind(db, o.library, kind, old, c)["scope"] == old
+    assert lookup()["value"] == 13
+    assert calls == [o.library]
+    orig = c.list_tools
+
+    def listing(name):
+        page = orig(name)
+        page["items"][0]["attributes"]["warehouse" if kind == "inventory" else "queue"] = new
+        return page
+
+    c.version = 2
+    c.list_tools = listing
+    with pytest.raises(ToolInvokeError, match="SCOPE_MISMATCH"):
+        lookup()
+    with pytest.raises(ToolInvokeError, match="SCOPE_MISMATCH"):
+        desk.bind(db, o.library, kind, new, c)
+    assert calls == [o.library]
