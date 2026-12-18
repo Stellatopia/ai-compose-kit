@@ -4,19 +4,28 @@ import json
 from http.client import HTTPConnection
 from urllib.parse import quote
 
+from authorization_reply import solve as classify_authorization
+
+
+class _ObjectPairs(list):
+    """Preserve every decoded JSON key and distinguish objects from arrays."""
+
 
 class Client:
     def __init__(self, port, capability):
         self.port = port
         self.capability = capability
 
-    def get(self, path):
+    def get(self, path, *, authorization=False):
         conn = HTTPConnection("127.0.0.1", self.port, timeout=3)
         try:
             conn.request("GET", path, headers={"Authorization": "Bearer " + self.capability})
             response = conn.getresponse()
             if response.status != 200:
                 raise PermissionError()
+            if authorization:
+                data = json.load(response, object_pairs_hook=_ObjectPairs)
+                return [list(pair) for pair in data] if isinstance(data, _ObjectPairs) else None
             return json.load(response)
         finally:
             conn.close()
@@ -36,7 +45,9 @@ class Client:
         if type(version) is not int or version < 1:
             return False
         try:
-            data = self.get(f"/tools/{quote(tool_id, safe='')}/versions/{version}/authorize")
-        except PermissionError:
+            data = self.get(
+                f"/tools/{quote(tool_id, safe='')}/versions/{version}/authorize", authorization=True
+            )
+        except (PermissionError, ValueError, RecursionError):
             return False
-        return data.get("allowed") is True
+        return classify_authorization(data) == "permitted"
