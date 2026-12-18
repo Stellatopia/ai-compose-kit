@@ -1,18 +1,43 @@
 """Single-use, scoped Buddy call. No dynamic code dispatch."""
 
 import json
+from collections.abc import Callable
 from copy import deepcopy
+from dataclasses import dataclass
 from hashlib import sha256
 from threading import Lock
 from types import MappingProxyType
 from typing import ClassVar
 
 from s01 import selection
-from s02 import SCOPE, _event, event_ids, invoke
+from s02 import SCOPE, ToolInvokeError, _event, event_ids, invoke
 
 from ai_compose_kit.telemetry import TraceStore
 
 TRAILS = MappingProxyType({"Aster": "Amber trail, 812 m", "Birch": "Violet trail, 706 m"})
+
+
+@dataclass(frozen=True)
+class VisibleResult:
+    """Trusted adapter result with a live, read-only source check.
+
+    Return this for revocable data. Bind the original subject in the check,
+    and compare all source IDs, revisions and hashes against current access.
+    Only the value crosses the call boundary, never the checker.
+    """
+
+    value: object
+    check: Callable[[object], bool]
+
+    def read(self):
+        snapshot = deepcopy(self.value)
+        try:
+            allowed = self.check(deepcopy(snapshot))
+        except (OSError, ValueError, LookupError, ToolInvokeError):
+            raise ToolInvokeError("RESULT_DENIED") from None
+        if allowed is not True:
+            raise ToolInvokeError("RESULT_DENIED")
+        return snapshot
 
 
 class _Request:
@@ -52,8 +77,10 @@ class Run:
         self.run_id = run_id
         self.trace = TraceStore(SCOPE)
         self.chosen = None
+        self._visibility = None
         self.executions = 0
         self.finished = False
+        self._has_trace = False
 
     def execute(self, raw, rows, client, adapter=None, *, call_id="lookup"):
         with self.lock:
@@ -82,13 +109,18 @@ class Run:
                 authorize_request(client, proposal["id"], proposal["version"], proposal["args"])
                 if not slot.done:
                     raise ValueError("previous outcome unknown")
+                result = slot.visible.read() if slot.visible is not None else deepcopy(slot.value)
                 self.chosen = deepcopy(slot.chosen)
                 self.trace = slot.trace
+                self._has_trace = True
                 self.executions = slot.executions
-                return deepcopy(slot.value)
+                return result
             slot.started = True
             value = self._perform(raw, rows, client, adapter, call_id)
             slot.value, slot.chosen = deepcopy(value), deepcopy(self.chosen)
+            slot.visible = (
+                VisibleResult(slot.value, self._visibility) if self._visibility is not None else None
+            )
             slot.trace, slot.executions = self.trace, self.executions
             slot.done = True
             return value
@@ -100,6 +132,7 @@ class Run:
             # Any other whitespace (a no-break space, an em space) or a quoted or embedded null
             # is not one: it is a selection that cannot be used.
             abstain = type(raw) is str and raw.strip(" \t\r\n") == "null"
+            self._has_trace = True
             self.trace.ingest(
                 _event(
                     event_ids(self.run_id, call_id)[0],
@@ -121,9 +154,14 @@ class Run:
                 raise ValueError("no bound adapter")
             self.executions += 1
             if adapter is not None:
-                return adapter(choice["id"], choice["version"], dict(choice["args"]))
+                result = adapter(choice["id"], choice["version"], dict(choice["args"]))
+                if isinstance(result, VisibleResult):
+                    self._visibility = result.check
+                    return result.read()
+                return result
             return TRAILS.get(key, "No trail found")
 
+        self._has_trace = True
         return invoke(
             client,
             self.run_id,
@@ -144,7 +182,7 @@ class Run:
             "run_id": self.run_id,
             "selection": deepcopy(self.chosen),
             "executions": self.executions,
-            "events": deepcopy(self.trace.query(self.run_id, scope=SCOPE)) if self.finished else [],
+            "events": deepcopy(self.trace.query(self.run_id, scope=SCOPE)) if self._has_trace else [],
         }
 
 
