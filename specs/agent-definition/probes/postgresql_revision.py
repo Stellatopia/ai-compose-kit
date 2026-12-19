@@ -79,18 +79,23 @@ def main():
             conn.execute("CREATE SCHEMA ack_probe")
             conn.execute(
                 'CREATE TABLE ack_probe.revision (definition_id text COLLATE "C" NOT NULL, '
-                'revision integer NOT NULL CHECK (revision > 0), bundle bytea NOT NULL, '
-                'PRIMARY KEY (definition_id, revision))'
+                "revision integer NOT NULL CHECK (revision > 0), bundle bytea NOT NULL, "
+                "PRIMARY KEY (definition_id, revision))"
             )
             conn.execute(sql.SQL("GRANT USAGE ON SCHEMA ack_probe TO {}").format(sql.Identifier(RUNTIME)))
-            conn.execute(sql.SQL("GRANT SELECT, INSERT ON ack_probe.revision TO {}").format(sql.Identifier(RUNTIME)))
+            conn.execute(
+                sql.SQL("GRANT SELECT, INSERT ON ack_probe.revision TO {}").format(sql.Identifier(RUNTIME))
+            )
         version = conn.execute("SHOW server_version").fetchone()[0]
     print("PostgreSQL:", version, "psycopg:", psycopg.__version__)
     assert insert(FIXTURE) == "created"
     assert insert(FIXTURE) == "unchanged"
     assert insert(b"different") == "conflict"
     with connect("AICOMPOSEKIT_TEST_DATABASE_URL", RUNTIME) as conn:
-        assert conn.execute("SELECT bundle FROM " + TABLE + " WHERE definition_id='ack-probe'").fetchone()[0] == FIXTURE
+        assert (
+            conn.execute("SELECT bundle FROM " + TABLE + " WHERE definition_id='ack-probe'").fetchone()[0]
+            == FIXTURE
+        )
         for statement in (
             "UPDATE " + TABLE + " SET revision=revision",
             "DELETE FROM " + TABLE,
