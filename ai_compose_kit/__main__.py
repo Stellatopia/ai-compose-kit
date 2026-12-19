@@ -56,7 +56,9 @@ def _build_parser() -> _SanitizedArgumentParser:
     p_list = sub.add_parser("list", help="List stored definition revisions", allow_abbrev=False)
     p_list.add_argument("--limit", type=_parse_int_arg, default=MAX_LIST_LIMIT, help="Page size (1-100)")
     p_list.add_argument("--after-id", default=None, help="Exclusive cursor definition_id")
-    p_list.add_argument("--after-revision", type=_parse_int_arg, default=None, help="Exclusive cursor revision")
+    p_list.add_argument(
+        "--after-revision", type=_parse_int_arg, default=None, help="Exclusive cursor revision"
+    )
 
     p_export_bundle = sub.add_parser(
         "export-bundle", help="Export canonical bundle bytes for an exact revision", allow_abbrev=False
@@ -67,7 +69,8 @@ def _build_parser() -> _SanitizedArgumentParser:
     )
 
     p_export_native = sub.add_parser(
-        "export-native", help="Export standalone OpenCode V2.5.0 native bytes for an exact revision",
+        "export-native",
+        help="Export standalone OpenCode V2.5.0 native bytes for an exact revision",
         allow_abbrev=False,
     )
     p_export_native.add_argument("--id", dest="definition_id", required=True, help="Definition ID")
@@ -94,7 +97,9 @@ def _require_store() -> RevisionStore:
 
 
 def _write_json_stdout(obj: object) -> None:
-    payload = json.dumps(obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8") + b"\n"
+    payload = (
+        json.dumps(obj, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8") + b"\n"
+    )
     sys.stdout.buffer.write(payload)
     sys.stdout.buffer.flush()
 
