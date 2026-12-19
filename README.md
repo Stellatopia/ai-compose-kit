@@ -6,7 +6,7 @@ An AI Engineering Lab for composing, running, observing, evaluating and improvin
 
 [Product overview](docs/product/overview.md) · [Typical user stories](docs/product/user-stories.md)
 
-The project is in design and early development. This repository contains product documentation and contribution guidance; runtime implementation and executable tests are pending.
+The implemented component manages versioned agent definitions. Pull requests targeting `main` run `verify` for lint, formatting and definition contracts. PostgreSQL and native decoder checks run as separate jobs.
 
 [Documentation](docs/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
