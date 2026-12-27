@@ -13,3 +13,15 @@ Requirement [K3a #104](https://github.com/Stellatopia/ai-compose-kit/issues/104)
 | K3a-T07 | 02–04 | Opt-in | Run llm_basic once with local Qwen3 1.7B, then llm_integration with GLM-5.4 low, high and max. Require stop and one successful attempt. Record provider usage, reasoning fields and duration. |
 
 CI runs the definition and model tests explicitly. The two provider tiers require `AICOMPOSEKIT_TEST_LLM=1` and separate operator authorization. Missing settings fail once enabled.
+
+## K3b — Single run
+
+Use `tests/test_run_command.py` with the K3a service and an in-memory source. Exercise `main` with byte input and capture both streams.
+
+| Test ID | Spec | Expected result |
+| --- | --- | --- |
+| K3b-T01 | 01–02 | Check every success field, canonical digest, sorted line, UUID fallback, explicit request ID and exact wire body. Cover both model forms, nested paths and omitted variants. |
+| K3b-T02 | 01 | Check each preflight rejection, precedence, bounded reads, UTF-8 and character boundaries. Require empty stdout, one error line, correct exit and zero requests. |
+| K3b-T03 | 02 | Cover all six module errors, both provider input limits, credential failure with zero attempts, slow body and insufficient retry budget. Check failure metadata, attempt counts, streams and sensitive text exclusion. |
+
+Before a Draft PR, verify the migrated isolated store and authorized GLM Coding Plan settings. Import two primary revisions with `zhipuai-coding-plan/glm-5.4#low` and `zhipuai-coding-plan/glm-5.4`. Run each with the same short stdin prompt and `--timeout-s 600`, low first. Require exit 0, succeeded, stop, one ok attempt and five usage keys. Record commands, answers, elapsed times and usage.

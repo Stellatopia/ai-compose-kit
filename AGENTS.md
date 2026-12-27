@@ -1,16 +1,16 @@
 # AIComposeKit 开发约定
 
-Agent 定义工具库，近期以支持 My Associate 的重构为目标。当前实现是版本化的 Agent 定义。
+Agent 定义工具库，近期以支持 My Associate 的重构为目标。当前实现支持版本化的 Agent 定义和单次模型调用。
 
 ## 开始之前
 
-读 [README](README.md)、[Agent 定义架构](docs/technical/architecture/agent-definition.md)和指派的 Issue。发现 Issue 未覆盖的设计问题时记录现象并交回。
+读 [README](README.md)、[Agent 定义架构](docs/technical/architecture/agent-definition.md)、[单次调用架构](docs/technical/architecture/agent-call.md)和指派的 Issue。发现 Issue 未覆盖的设计问题时记录现象并交回。
 
 ## 写代码
 
 一个 Issue 对应一个分支，每个分支只有一个写入人。
 先跑通主路径，再验证边界。保留已有测试与断言。
-使用 `uv sync --frozen --python 3.12`、`uv run ruff check ai_compose_kit tests` 和 `uv run pytest -q tests/test_definition_contract.py`。涉及持久化时按仓库工作流跑隔离的 PostgreSQL 验证。
+使用 `uv sync --frozen --python 3.12`、`uv run ruff check ai_compose_kit tests` 和 `uv run pytest -q tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py`。涉及持久化时按仓库工作流跑隔离的 PostgreSQL 验证。
 
 ## 验证
 
