@@ -9,9 +9,11 @@ import threading
 import time
 import traceback
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
+from ai_compose_kit import model
 from ai_compose_kit.credential import read_key
 from ai_compose_kit.model import (
     MODEL_INPUT_LIMIT_CHARS,
@@ -524,3 +526,51 @@ def test_real_model(model, variant, monkeypatch):
     assert result.finish_reason == "stop"
     assert result.text and not result.text.startswith("<think>")
     assert [attempt.result for attempt in result.attempt_log] == ["ok"]
+
+
+@pytest.mark.parametrize(
+    "content,expected,count",
+    [
+        ("answer", "answer", 0),
+        ("<think>x</think>ok", "ok", 16),
+    ],
+)
+def test_blank_reasoning(server, content, expected, count):
+    server.responses.append(reply(completion(content, reasoning="  ")))
+    result = HttpModel(server.settings).complete(REQUEST)
+    assert (result.text, result.reasoning_chars) == (expected, count)
+
+
+@pytest.mark.parametrize(
+    "status,body,code,provider_code",
+    [
+        (400, b'{"error":{"code":1261}}', "model-input-too-large", "1261"),
+        (403, b"partia", "runtime-rejected", None),
+        (403, b"partia synthetic-test-sentinel", "runtime-rejected", None),
+    ],
+)
+def test_interrupted_rejection(server, status, body, code, provider_code):
+    server.responses.append(f"HTTP/1.1 {status} Test\r\nContent-Length: 99\r\n\r\n".encode() + body)
+    error = failure(server, code)
+    assert error.attempts == len(server.requests) == 1
+    assert error.attempt_log[0].provider_code == provider_code
+    assert str(status) in error.detail
+    assert body.decode().replace(KEY, "[redacted]") in error.detail
+
+
+def test_exact_backoff_boundary(server, monkeypatch):
+    server.settings = replace(server.settings, timeout_s=3)
+    clock = SimpleNamespace(now=0)
+    monkeypatch.setattr(model, "time", SimpleNamespace(monotonic=lambda: clock.now))
+
+    def respond(stream):
+        clock.now = 1
+        stream.write(reply({}, 500))
+
+    server.responses.append(respond)
+    waits = []
+    error = failure(server, "runtime-timeout", sleep=waits.append)
+    assert waits == []
+    assert len(server.requests) == error.attempts == 1
+    assert error.elapsed_ms == 1000
+    assert error.attempt_log[0].status == 500

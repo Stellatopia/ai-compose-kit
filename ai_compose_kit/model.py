@@ -167,7 +167,7 @@ def _text(message: dict) -> tuple[str, int]:
     reasoning = message.get("reasoning_content")
     if not isinstance(reasoning, str) or not reasoning.strip():
         reasoning = message.get("reasoning")
-    count = len(reasoning) if isinstance(reasoning, str) else 0
+    count = len(reasoning) if isinstance(reasoning, str) and reasoning.strip() else 0
     content = message.get("content")
     text = content.lstrip() if isinstance(content, str) else ""
     if text.startswith("<think>"):
@@ -207,6 +207,7 @@ class _Attempt:
                     pass
 
         timer = threading.Timer(remaining, expire)
+        raw = b""
         timer.start()
         try:
             conn.connect()
@@ -240,9 +241,8 @@ class _Attempt:
                 raise _timeout() from None
             if isinstance(exc, (OSError, http.client.IncompleteRead)):
                 if self.status is not None and 300 <= self.status < 500 and self.status != 429:
-                    raise ModelError(
-                        "runtime-rejected", f"HTTP {self.status}: Interrupted response"
-                    ) from None
+                    partial = exc.partial if isinstance(exc, http.client.IncompleteRead) else raw
+                    return self.parse(partial)
                 raise ModelError("runtime-unavailable", "Connection failed or interrupted") from None
             raise ModelError("runtime-failed", "Invalid HTTP response") from None
         finally:
