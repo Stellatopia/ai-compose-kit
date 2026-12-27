@@ -1,0 +1,361 @@
+"""Single-turn chat completion with a shared deadline across attempts."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import shlex
+import socket
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Protocol
+from urllib.parse import urlsplit
+
+from .credential import read_key
+
+MODEL_INPUT_LIMIT_CHARS = 200_000
+_RESPONSE_LIMIT = 8 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class ModelRequest:
+    system: str
+    prompt: str
+    model: str
+    max_output_tokens: int
+    variant: str = ""
+    label: str = ""
+
+
+@dataclass(frozen=True)
+class ModelSettings:
+    base_url: str
+    token_command: tuple[str, ...]
+    provider_id: str
+    output_limit: int
+    timeout_s: int
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> ModelSettings:
+        source = os.environ if env is None else env
+
+        def required(name: str) -> str:
+            value = source.get(name, "")
+            if not value.strip():
+                raise ModelError("runtime-unavailable", f"Invalid {name}")
+            return value
+
+        def number(name: str, default: int, maximum: int) -> int:
+            try:
+                value = int(source.get(name, str(default)))
+                if 1 <= value <= maximum:
+                    return value
+            except ValueError:
+                pass
+            raise ModelError("runtime-unavailable", f"Invalid {name}")
+
+        base_url = required("AICOMPOSEKIT_LLM_BASE_URL")
+        try:
+            url = urlsplit(base_url)
+            if (
+                not base_url.startswith(("http://", "https://"))
+                or not url.hostname
+                or url.username is not None
+                or "?" in base_url
+                or "#" in base_url
+                or any(c.isspace() or ord(c) < 32 for c in base_url)
+                or url.port == 0
+            ):
+                raise ValueError
+        except ValueError:
+            raise ModelError("runtime-unavailable", "Invalid AICOMPOSEKIT_LLM_BASE_URL") from None
+        try:
+            command = tuple(shlex.split(required("AICOMPOSEKIT_TOKEN_COMMAND")))
+            if not command or not command[0]:
+                raise ValueError
+        except ValueError:
+            raise ModelError("runtime-unavailable", "Invalid AICOMPOSEKIT_TOKEN_COMMAND") from None
+        return cls(
+            base_url,
+            command,
+            required("AICOMPOSEKIT_LLM_PROVIDER_ID"),
+            number("AICOMPOSEKIT_MODEL_OUTPUT_LIMIT", 16000, 32000),
+            number("AICOMPOSEKIT_MODEL_TIMEOUT_S", 900, 3600),
+        )
+
+
+@dataclass(frozen=True)
+class AttemptLog:
+    n: int
+    result: str
+    status: int | None
+    provider_code: str | None
+    elapsed_ms: int
+
+
+@dataclass(frozen=True)
+class ModelResponse:
+    text: str
+    finish_reason: str
+    model: str | None
+    usage: dict | None
+    reasoning_chars: int
+    elapsed_ms: int
+    attempt_log: tuple[AttemptLog, ...]
+    attempts: int
+    model_sent: str
+
+
+class ModelError(Exception):
+    def __init__(
+        self,
+        code: str,
+        detail: str,
+        *,
+        attempts: int = 0,
+        attempt_log: tuple[AttemptLog, ...] = (),
+        usage: dict | None = None,
+        finish_reason: str | None = None,
+        model: str | None = None,
+        reasoning_chars: int = 0,
+        elapsed_ms: int = 0,
+    ):
+        super().__init__(detail)
+        self.code = code
+        self.detail = detail
+        self.attempts = attempts
+        self.attempt_log = attempt_log
+        self.usage = usage
+        self.finish_reason = finish_reason
+        self.model = model
+        self.reasoning_chars = reasoning_chars
+        self.elapsed_ms = elapsed_ms
+
+
+class Model(Protocol):
+    def complete(self, request: ModelRequest) -> ModelResponse: ...
+
+
+def _elapsed(start: float) -> int:
+    return int((time.monotonic() - start) * 1000)
+
+
+def _timeout() -> ModelError:
+    return ModelError("runtime-timeout", "Model call deadline exceeded")
+
+
+def _object(value: object) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
+def _usage(value: object) -> dict | None:
+    if not isinstance(value, dict):
+        return None
+    return {
+        "input_tokens": value.get("prompt_tokens"),
+        "output_tokens": value.get("completion_tokens"),
+        "reasoning_tokens": _object(value.get("completion_tokens_details")).get("reasoning_tokens"),
+        "cached_tokens": _object(value.get("prompt_tokens_details")).get("cached_tokens"),
+        "source": "provider",
+    }
+
+
+def _text(message: dict) -> tuple[str, int]:
+    reasoning = message.get("reasoning_content")
+    if not isinstance(reasoning, str) or not reasoning.strip():
+        reasoning = message.get("reasoning")
+    count = len(reasoning) if isinstance(reasoning, str) and reasoning.strip() else 0
+    content = message.get("content")
+    text = content.lstrip() if isinstance(content, str) else ""
+    if text.startswith("<think>"):
+        prefix, end, text = text.partition("</think>")
+        if not end:
+            return "", len(prefix)
+        count = count or len(prefix) + len(end)
+    return text.lstrip(), count
+
+
+class _Attempt:
+    """Own the connection and its deadline, including close-delimited responses."""
+
+    def __init__(self, deadline: float, key: str):
+        self.deadline = deadline
+        self.key = key
+        self.status = None
+        self.provider_code = None
+        self.expired = False
+
+    def send(self, base_url: str, body: bytes) -> tuple[str, dict]:
+        url = urlsplit(base_url)
+        connection = http.client.HTTPSConnection if url.scheme == "https" else http.client.HTTPConnection
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            raise _timeout()
+        conn = connection(url.hostname, url.port, timeout=remaining)
+        sock = None
+
+        def expire():
+            self.expired = True
+            active = sock or conn.sock
+            if active is not None:
+                try:
+                    active.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+        timer = threading.Timer(remaining, expire)
+        raw = b""
+        timer.start()
+        try:
+            conn.connect()
+            # getresponse may detach the socket when the server sends Connection: close.
+            sock = conn.sock
+            if self.expired or time.monotonic() >= self.deadline:
+                raise _timeout()
+            conn.request(
+                "POST",
+                url.path.rstrip("/") + "/chat/completions",
+                body,
+                {
+                    "Authorization": f"Bearer {self.key}",
+                    "Content-Type": "application/json",
+                },
+            )
+            with conn.getresponse() as response:
+                self.status = response.status
+                raw = response.read(_RESPONSE_LIMIT + 1)
+                if self.expired or time.monotonic() >= self.deadline:
+                    raise _timeout()
+                if len(raw) > _RESPONSE_LIMIT:
+                    reason = "Response exceeds 8 MiB"
+                    if response.length is not None:
+                        reason += f" (Content-Length: {len(raw) + response.length})"
+                    raise ModelError("runtime-output-limit", self.detail(raw, reason))
+                if response.length:
+                    raise http.client.IncompleteRead(raw, response.length)
+        except (OSError, http.client.HTTPException, ValueError) as exc:
+            if self.expired or isinstance(exc, TimeoutError) or time.monotonic() >= self.deadline:
+                raise _timeout() from None
+            if isinstance(exc, (OSError, http.client.IncompleteRead)):
+                if self.status is not None and 300 <= self.status < 500 and self.status != 429:
+                    partial = exc.partial if isinstance(exc, http.client.IncompleteRead) else raw
+                    return self.parse(partial)
+                raise ModelError("runtime-unavailable", "Connection failed or interrupted") from None
+            raise ModelError("runtime-failed", "Invalid HTTP response") from None
+        finally:
+            timer.cancel()
+            conn.close()
+            timer.join()
+        return self.parse(raw)
+
+    def detail(self, raw: bytes, reason: str) -> str:
+        excerpt = raw.decode("utf-8", errors="replace").replace(self.key, "[redacted]")[:300]
+        return f"HTTP {self.status} {reason}: {excerpt}"
+
+    def parse(self, raw: bytes) -> tuple[str, dict]:
+        try:
+            data = _object(json.loads(raw.decode("utf-8")))
+        except (ValueError, RecursionError):
+            data = {}
+        code = _object(data.get("error")).get("code")
+        if type(code) in (str, int):
+            self.provider_code = str(code).replace(self.key, "[redacted]")
+        choices = data.get("choices")
+        choice = _object(choices[0]) if isinstance(choices, list) and choices else {}
+        finish = choice.get("finish_reason")
+        model = data.get("model")
+        text, count = _text(_object(choice.get("message")))
+        metadata = {
+            "finish_reason": finish if isinstance(finish, str) else None,
+            "model": model if isinstance(model, str) else None,
+            "usage": _usage(data.get("usage")),
+            "reasoning_chars": count,
+        }
+        if finish == "model_context_window_exceeded" or (self.status == 400 and self.provider_code == "1261"):
+            error = "model-input-too-large"
+        elif self.status == 429 or 500 <= self.status < 600:
+            error = "runtime-unavailable"
+        elif 300 <= self.status < 500:
+            error = "runtime-rejected"
+        elif not 200 <= self.status < 300 or finish != "stop" or not text:
+            error = "runtime-failed"
+        else:
+            return text, metadata
+        reason = error
+        if self.provider_code:
+            reason += f" provider_code={self.provider_code}"
+        if finish == "length":
+            reason += " finish_reason=length"
+        raise ModelError(error, self.detail(raw, reason), **metadata)
+
+
+class HttpModel:
+    def __init__(self, settings: ModelSettings, *, sleep: Callable[[float], None] = time.sleep):
+        self.settings = settings
+        self.sleep = sleep
+
+    def complete(self, request: ModelRequest) -> ModelResponse:
+        if request.variant not in ("", "low", "high", "max"):
+            raise ValueError("Invalid variant")
+        if type(request.max_output_tokens) is not int or request.max_output_tokens <= 0:
+            raise ValueError("Expected positive max_output_tokens")
+        if len(request.system) + len(request.prompt) > MODEL_INPUT_LIMIT_CHARS:
+            raise ModelError("model-input-too-large", "Input exceeds 200000 characters")
+        payload = {
+            "model": request.model,
+            "messages": [
+                {"role": "system", "content": request.system},
+                {"role": "user", "content": request.prompt},
+            ],
+            "max_tokens": min(request.max_output_tokens, self.settings.output_limit),
+            "temperature": 0.1,
+        }
+        if request.variant:
+            payload["reasoning_effort"] = request.variant
+        body = json.dumps(payload, ensure_ascii=False).encode()
+        start = time.monotonic()
+        deadline = start + self.settings.timeout_s
+        logs = []
+        try:
+            for n, delay in enumerate((0, 2, 4), 1):
+                if deadline - time.monotonic() <= delay:
+                    raise _timeout()
+                if delay:
+                    self.sleep(delay)
+                if time.monotonic() >= deadline:
+                    raise _timeout()
+                attempt_start = time.monotonic()
+                key = read_key(self.settings.token_command)
+                if time.monotonic() >= deadline:
+                    raise _timeout()
+                attempt = _Attempt(deadline, key)
+                try:
+                    text, metadata = attempt.send(self.settings.base_url, body)
+                except ModelError as error:
+                    logs.append(
+                        AttemptLog(
+                            n, error.code, attempt.status, attempt.provider_code, _elapsed(attempt_start)
+                        )
+                    )
+                    if error.code != "runtime-unavailable" or n == 3:
+                        raise
+                    continue
+                logs.append(
+                    AttemptLog(n, "ok", attempt.status, attempt.provider_code, _elapsed(attempt_start))
+                )
+                return ModelResponse(
+                    text=text,
+                    elapsed_ms=_elapsed(start),
+                    attempt_log=tuple(logs),
+                    attempts=n,
+                    model_sent=request.model,
+                    **metadata,
+                )
+        except ModelError as error:
+            error.attempts = len(logs)
+            error.attempt_log = tuple(logs)
+            error.elapsed_ms = _elapsed(start)
+            raise
