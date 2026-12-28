@@ -302,17 +302,13 @@ class _Attempt:
             "usage": usage,
             "reasoning_chars": count,
         }
-        if invalid:
-            error = "runtime-failed"
-        elif finish == "model_context_window_exceeded" or (
-            self.status == 400 and self.provider_code == "1261"
-        ):
+        if finish == "model_context_window_exceeded" or (self.status == 400 and self.provider_code == "1261"):
             error = "model-input-too-large"
         elif self.status == 429 or 500 <= self.status < 600:
             error = "runtime-unavailable"
         elif 300 <= self.status < 500:
             error = "runtime-rejected"
-        elif not 200 <= self.status < 300 or finish != "stop" or not text:
+        elif invalid or not 200 <= self.status < 300 or finish != "stop" or not text:
             error = "runtime-failed"
         else:
             return text, metadata

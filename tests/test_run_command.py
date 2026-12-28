@@ -13,7 +13,7 @@ from test_model_call import KEY, completion, reply, slow
 from ai_compose_kit import __main__ as cli
 from ai_compose_kit.definition import import_native
 from ai_compose_kit.errors import DefinitionError
-from ai_compose_kit.model import MODEL_INPUT_LIMIT_CHARS, ModelSettings
+from ai_compose_kit.model import MODEL_INPUT_LIMIT_CHARS, HttpModel, ModelSettings
 from ai_compose_kit.run import MAX_PROMPT_BYTES, RunRequest, run
 
 pytest_plugins = ("test_model_call",)
@@ -372,3 +372,39 @@ def test_invalid_response_field(command, server, field, value):
     assert result["finish_reason"] == (None if field == "finish_reason" else "stop")
     assert result["usage"]["output_tokens"] == 7 and result["usage"]["input_tokens"] is None
     assert result["reasoning_chars"] == 3
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_invalid_usage_preserves_retry(command, server, status):
+    server.responses.extend([reply({"usage": {"prompt_tokens": "0"}}, status), reply(completion())])
+    waits = []
+    model = HttpModel(server.settings, sleep=waits.append)
+    request = RunRequest("ack-sample", 2, None, None, None, PROMPT)
+    result, code = run(command[0], request, server.settings, model)
+    assert code == 0 and result["output"] == "answer"
+    assert waits == [2]
+    assert len(server.requests) == result["attempts"] == 2
+    assert [(entry["status"], entry["result"]) for entry in result["attempt_log"]] == [
+        (status, "runtime-unavailable"),
+        (200, "ok"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "status,provider_code,reason",
+    [(403, None, "runtime-rejected"), (400, "1261", "model-input-too-large")],
+)
+def test_invalid_usage_preserves_rejection(command, server, status, provider_code, reason):
+    data = {"usage": {"prompt_tokens": "0", "completion_tokens": 7}}
+    if provider_code:
+        data["error"] = {"code": provider_code}
+    server.responses.append(reply(data, status))
+    code, out, err, _ = command[1]()
+    assert code == 4 and not err
+    result = json.loads(out)
+    assert result["error"] == "MODEL_REJECTED"
+    assert result["attempts"] == len(server.requests) == 1
+    assert result["attempt_log"][0]["result"] == reason
+    assert result["attempt_log"][0]["provider_code"] == provider_code
+    assert result["usage"]["input_tokens"] is None
+    assert result["usage"]["output_tokens"] == 7
