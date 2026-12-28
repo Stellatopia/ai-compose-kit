@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import shlex
 import socket
@@ -256,25 +257,56 @@ class _Attempt:
         return f"HTTP {self.status} {reason}: {excerpt}"
 
     def parse(self, raw: bytes) -> tuple[str, dict]:
+        invalid = False
+
+        def number(value: str) -> float | None:
+            nonlocal invalid
+            parsed = float(value)
+            if not math.isfinite(parsed):
+                invalid = True
+                return None
+            return parsed
+
+        def safe_string(value: object) -> str | None:
+            nonlocal invalid
+            if not isinstance(value, str):
+                return None
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                invalid = True
+                return None
+            return value.replace(self.key, "[redacted]")
+
         try:
-            data = _object(json.loads(raw.decode("utf-8")))
+            data = _object(json.loads(raw.decode("utf-8"), parse_constant=number, parse_float=number))
         except (ValueError, RecursionError):
             data = {}
         code = _object(data.get("error")).get("code")
         if type(code) in (str, int):
-            self.provider_code = str(code).replace(self.key, "[redacted]")
+            self.provider_code = safe_string(str(code))
         choices = data.get("choices")
         choice = _object(choices[0]) if isinstance(choices, list) and choices else {}
         finish = choice.get("finish_reason")
-        model = data.get("model")
         text, count = _text(_object(choice.get("message")))
+        text = safe_string(text)
+        usage = _usage(data.get("usage"))
+        if usage is not None:
+            for field, value in usage.items():
+                if field != "source" and value is not None and type(value) is not int:
+                    invalid = True
+                    usage[field] = None
         metadata = {
-            "finish_reason": finish if isinstance(finish, str) else None,
-            "model": model if isinstance(model, str) else None,
-            "usage": _usage(data.get("usage")),
+            "finish_reason": safe_string(finish),
+            "model": safe_string(data.get("model")),
+            "usage": usage,
             "reasoning_chars": count,
         }
-        if finish == "model_context_window_exceeded" or (self.status == 400 and self.provider_code == "1261"):
+        if invalid:
+            error = "runtime-failed"
+        elif finish == "model_context_window_exceeded" or (
+            self.status == 400 and self.provider_code == "1261"
+        ):
             error = "model-input-too-large"
         elif self.status == 429 or 500 <= self.status < 600:
             error = "runtime-unavailable"

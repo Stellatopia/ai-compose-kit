@@ -313,3 +313,62 @@ def test_library_error_is_sanitized(command, server):
     diagnostic = "".join(traceback.format_exception(caught.value))
     assert all(value not in diagnostic for value in (SYSTEM, PROMPT.decode().strip(), KEY))
     assert not server.requests
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_response_credential_echo(command, server, status):
+    data = completion(content=f"answer {KEY}", finish="stop" if status == 200 else KEY)
+    data["model"] = KEY
+    data["error"] = {"code": KEY}
+    server.responses.append(reply(data, status))
+    code, out, err, _ = command[1]()
+    assert code == (0 if status == 200 else 4) and not err
+    result = json.loads(out)
+    assert result["response_model"] == "[redacted]"
+    assert result["attempt_log"][0]["provider_code"] == "[redacted]"
+    if status == 200:
+        assert result["output"] == "answer [redacted]"
+    else:
+        assert result["finish_reason"] == "[redacted]"
+        assert result["error"] == "MODEL_REJECTED"
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("content", "\ud800"),
+        ("model", "\udfff"),
+        ("finish_reason", "\ud800"),
+        ("code", "\ud800"),
+        ("prompt_tokens", float("nan")),
+        ("prompt_tokens", float("inf")),
+        ("prompt_tokens", -float("inf")),
+        ("prompt_tokens", {"nested": KEY}),
+    ],
+)
+def test_invalid_response_field(command, server, field, value):
+    data = completion(reasoning="abc")
+    data["usage"] = {"completion_tokens": 7}
+    if field == "prompt_tokens":
+        data["usage"][field] = value
+    elif field == "code":
+        data["error"] = {field: value}
+    elif field == "model":
+        data[field] = value
+    elif field == "finish_reason":
+        data["choices"][0][field] = value
+    else:
+        data["choices"][0]["message"][field] = value
+    server.responses.append(reply(data))
+    code, out, err, _ = command[1]()
+    assert code == 4 and not err and out.count(b"\n") == 1
+    result = json.loads(out, parse_constant=pytest.fail)
+    assert result["error"] == "MODEL_FAILED" and "output" not in result
+    assert result["attempts"] == len(server.requests) == 1
+    assert result["attempt_log"][0]["result"] == "runtime-failed"
+    assert result["attempt_log"][0]["provider_code"] is None
+    assert result["response_model"] == (None if field == "model" else "reported")
+    assert result["finish_reason"] == (None if field == "finish_reason" else "stop")
+    assert result["usage"]["output_tokens"] == 7 and result["usage"]["input_tokens"] is None
+    assert result["reasoning_chars"] == 3
