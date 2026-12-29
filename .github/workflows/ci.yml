@@ -32,7 +32,7 @@ jobs:
         if: success() || failure()
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
-        run: uv run pytest -q -rs tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py tests/test_model_attempt.py tests/test_expert_opportunities.py
+        run: uv run pytest -q -rs tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py tests/test_model_attempt.py tests/test_expert_opportunities.py tests/test_expert_need_view.py
 
   verify-postgres:
     name: verify-postgres
