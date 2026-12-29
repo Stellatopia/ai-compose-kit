@@ -492,3 +492,46 @@ def test_trimmed_input_echo_preserves_fragments(command, server):
     code, out, err, _ = command[1]()
     assert code == 0 and not err and len(server.requests) == 1
     assert json.loads(out)["output"] == "system instruction / [redacted]"
+
+
+@pytest.mark.parametrize("prompt", ["a", "red", "d", "redacted", "x"])
+def test_echo_marker_overlap(command, server, prompt):
+    server.responses.append(reply(completion(content=f"{KEY} {prompt} {KEY}")))
+    code, out, err, _ = command[1](prompt=prompt.encode())
+    assert code == 0 and not err and len(server.requests) == 1
+    assert json.loads(out)["output"] == "[redacted] [redacted] [redacted]"
+
+
+@pytest.mark.parametrize("raw", [b"safe data", b"safe text", b"safe response", b"Z" * 299 + b"a"])
+def test_complete_diagnostic_suffix(server, raw):
+    server.responses.append(reply(raw, 403))
+    request = model.ModelRequest("text block", "alpha", "a/b", 30)
+    with pytest.raises(ModelError) as caught:
+        HttpModel(server.settings).complete(request)
+    assert caught.value.code == "runtime-rejected" and len(server.requests) == 1
+    assert caught.value.detail.endswith(raw.decode())
+
+
+@pytest.mark.parametrize("length", [299, 300, 301, 307])
+def test_interrupted_diagnostic_suffix(server, monkeypatch, length):
+    key = "synth-" + "K" * (length - 165)
+    monkeypatch.setattr(model, "read_key", lambda _: key)
+    safe = "x" * 160
+    raw = (safe + key[:-1]).encode()
+    assert len(raw) == length
+    server.responses.append(reply(raw, 403).replace(b"Content-Length: ", b"Content-Length: 1"))
+    with pytest.raises(ModelError) as caught:
+        HttpModel(server.settings).complete(REQUEST)
+    error = caught.value
+    assert error.code == "runtime-rejected" and len(server.requests) == 1
+    assert error.detail.endswith(safe)
+    assert "synth-" not in str(error) and "synth-" not in "".join(traceback.format_exception(error))
+
+
+def test_escaped_diagnostic_marker_overlap(server):
+    raw = rb'{"safe":"\u8d44\u6599","message":"\u0073ynthetic-test-sentinel"}'
+    server.responses.append(reply(raw, 403))
+    request = model.ModelRequest("text block", "red", "a/b", 30)
+    with pytest.raises(ModelError) as caught:
+        HttpModel(server.settings).complete(request)
+    assert caught.value.detail.endswith(r'{"safe":"\u8d44\u6599","message":"[redacted]"}')

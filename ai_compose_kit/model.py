@@ -246,7 +246,7 @@ class _Attempt:
                     reason = "Response exceeds 8 MiB"
                     if response.length is not None:
                         reason += f" (Content-Length: {len(raw) + response.length})"
-                    raise ModelError("runtime-output-limit", self.detail(raw, reason))
+                    raise ModelError("runtime-output-limit", self.detail(raw, reason, interrupted=True))
                 if response.length:
                     raise http.client.IncompleteRead(raw, response.length)
         except (OSError, http.client.HTTPException, ValueError) as exc:
@@ -263,11 +263,24 @@ class _Attempt:
         return self.parse(raw)
 
     def redact(self, value: str) -> str:
-        for secret in self.protected:
-            value = value.replace(secret, "[redacted]")
-        return value
+        # Search only the original text. Equal offsets favor the longest protected value.
+        matches = [(value.find(secret), secret) for secret in self.protected]
+        parts = []
+        cursor = 0
+        while True:
+            next_match = min(
+                (item for item in matches if item[0] >= 0), key=lambda item: item[0], default=None
+            )
+            if next_match is None:
+                return "".join(parts) + value[cursor:]
+            start, secret = next_match
+            parts.extend((value[cursor:start], "[redacted]"))
+            cursor = start + len(secret)
+            matches = [
+                (value.find(secret, cursor) if 0 <= pos < cursor else pos, secret) for pos, secret in matches
+            ]
 
-    def detail(self, raw: bytes, reason: str) -> str:
+    def detail(self, raw: bytes, reason: str, *, interrupted: bool) -> str:
         def clean_string(token: str) -> str:
             try:
                 value = json.loads(token)
@@ -277,23 +290,33 @@ class _Attempt:
             return token if cleaned == value else json.dumps(cleaned)
 
         excerpt = raw.decode("utf-8", errors="replace")
-        # Preserve the original spelling of safe JSON strings, including in partial bodies.
+        if interrupted and not excerpt.endswith(tuple(self.protected)):
+            # Inspect the actual break before applying the diagnostic length limit.
+            cut = len(excerpt)
+            for secret in self.protected:
+                start = max(0, len(excerpt) - len(secret) + 1)
+                while (start := excerpt.find(secret[0], start, cut)) != -1:
+                    if secret.startswith(excerpt[start:]):
+                        cut = start
+                        break
+                    start += 1
+            excerpt = excerpt[:cut]
+
+        # Preserve safe JSON spelling and clean bare values between strings separately.
         if excerpt.lstrip().startswith(("{", "[", '"')):
-            excerpt = re.sub(
-                r'"(?:[^"\\]++|\\.)*+(?:"|\\?\Z)',
-                lambda match: clean_string(match.group()),
-                excerpt,
-                flags=re.DOTALL,
-            )
+            strings = r'"(?:[^"\\]++|\\.)*+(?:"|\\?\Z)'
+            parts = []
+            cursor = 0
+            for match in re.finditer(strings, excerpt, flags=re.DOTALL):
+                parts.append(self.redact(excerpt[cursor : match.start()]))
+                parts.append(clean_string(match.group()))
+                cursor = match.end()
+            parts.append(self.redact(excerpt[cursor:]))
+            excerpt = "".join(parts)
         elif "\\" in excerpt:
             excerpt = clean_string('"' + excerpt + '"')[1:-1]
-        excerpt = self.redact(excerpt)
-        if len(excerpt) <= 300:
-            for secret in self.protected:
-                for size in range(min(len(secret) - 1, len(excerpt)), 0, -1):
-                    if excerpt.endswith(secret[:size]):
-                        excerpt = excerpt[:-size]
-                        break
+        else:
+            excerpt = self.redact(excerpt)
         excerpt = excerpt[:300]
         return f"HTTP {self.status} {reason}: {excerpt}"
 
@@ -366,7 +389,7 @@ class _Attempt:
             reason += f" provider_code={self.provider_code}"
         if finish == "length":
             reason += " finish_reason=length"
-        raise ModelError(error, self.detail(raw, reason), **metadata)
+        raise ModelError(error, self.detail(raw, reason, interrupted=interrupted), **metadata)
 
 
 class HttpModel:
