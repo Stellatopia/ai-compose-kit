@@ -91,7 +91,7 @@ jobs:
           AICOMPOSEKIT_TEST_MIGRATION_URL: postgresql://ack_test_mig:ack-fixture-mig@127.0.0.1:5432/ack_test_db
         run: |
           set -euo pipefail
-          "$RUNNER_TEMP/ack-venv/bin/python" -m pytest -q tests/test_postgresql_contract.py
+          "$RUNNER_TEMP/ack-venv/bin/python" -m pytest -q -rs tests/test_postgresql_contract.py tests/test_agent_identity.py tests/test_expert_creation.py tests/test_ik138.py
 
   verify-native:
     name: verify-native
