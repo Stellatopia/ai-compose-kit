@@ -1,5 +1,7 @@
-"""Bind a trusted application's already approved request to one durable instance."""
+"""Bind or look up a trusted application's approved request."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -77,8 +79,8 @@ def _insert(conn: psycopg.Connection, request: ApprovedRequest) -> Binding:
     return winner
 
 
-def bind(conninfo: str, request: ApprovedRequest) -> Binding:
-    """Return only after commit. Retry an unknown outcome with the same approved fields."""
+@contextmanager
+def _verified_transaction(conninfo: str, request: ApprovedRequest) -> Iterator[psycopg.Connection]:
     if type(request) is not ApprovedRequest:
         raise DefinitionError("INVALID_INPUT")
     try:
@@ -93,8 +95,19 @@ def bind(conninfo: str, request: ApprovedRequest) -> Binding:
             if revision is None:
                 raise DefinitionError("NOT_FOUND")
             _verify_stored_bundle(bytes(revision[0]), request.definition_id, request.revision)
-            result = _existing(conn, request) or _insert(conn, request)
+            yield conn
             conn.commit()
-            return result
     except psycopg.Error:
         raise DefinitionError("STORAGE_ERROR", "Identity transaction failed") from None
+
+
+def lookup(conninfo: str, request: ApprovedRequest) -> Binding | None:
+    """Read the exact approved binding. Only a verified miss returns None."""
+    with _verified_transaction(conninfo, request) as conn:
+        return _existing(conn, request)
+
+
+def bind(conninfo: str, request: ApprovedRequest) -> Binding:
+    """Return only after commit. Retry an unknown outcome with the same approved fields."""
+    with _verified_transaction(conninfo, request) as conn:
+        return _existing(conn, request) or _insert(conn, request)
