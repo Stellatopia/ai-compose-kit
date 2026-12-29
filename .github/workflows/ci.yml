@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, feature/k3-agent-call]
+    branches: [main, feature/k3-agent-call, feature/session-context]
   push:
     branches: [main]
 
@@ -32,7 +32,7 @@ jobs:
         if: success() || failure()
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
-        run: uv run pytest -q -rs tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py tests/test_model_attempt.py
+        run: uv run pytest -q -rs tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py tests/test_model_attempt.py tests/test_session_memory.py
 
   verify-postgres:
     name: verify-postgres
