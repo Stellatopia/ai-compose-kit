@@ -3,13 +3,14 @@ from dataclasses import replace
 from threading import Barrier
 from uuid import UUID
 
+import psycopg
 import pytest
 import test_postgresql_contract as contract
 from test_postgresql_contract import bundle
 
-from ai_compose_kit.agent_identity import ApprovedRequest, bind
+from ai_compose_kit.agent_identity import ApprovedRequest, bind, lookup
 from ai_compose_kit.errors import DefinitionError
-from ai_compose_kit.migrate import expected_history
+from ai_compose_kit.migrate import expected_history, open_connection
 
 disposable_env = contract.disposable_env
 pg_store_db = contract.store_db
@@ -60,6 +61,88 @@ def connection(monkeypatch):
     conn.close = lambda: None
     conn.rollback = lambda: None
     return conn
+
+
+def test_lookup_miss_bind_reconnect(monkeypatch):
+    connections = []
+
+    def connect(_):
+        conn = Connection()
+        conn.closed = False
+        conn.close = lambda: setattr(conn, "closed", True)
+        conn.rollback = lambda: None
+        connections.append(conn)
+        return conn
+
+    monkeypatch.setattr("ai_compose_kit.migrate.open_connection", connect)
+    assert lookup("fixture", REQUEST) is None
+    assert not connections[0].writes
+    first = bind("fixture", REQUEST)
+    assert len(connections[1].writes) == 1
+    stored = connections[1].writes[0]
+
+    def reconnect(info):
+        conn = connect(info)
+        conn.existing = (stored[0], *stored[3:])
+        return conn
+
+    monkeypatch.setattr("ai_compose_kit.migrate.open_connection", reconnect)
+    assert lookup("fixture", REQUEST) == first
+    assert len(connections) == 3
+    assert all(conn.closed and conn.commits == 1 for conn in connections)
+    assert not connections[2].writes
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"private_ref": "private-2"},
+        {"candidate_version": "candidate-2"},
+        {"definition_id": "ack-other"},
+        {"revision": 1},
+    ],
+)
+def test_lookup_conflict_preserves_original(connection, change):
+    connection.existing = (UUID(int=1), "candidate-1", "ack-analyst", 2, "private-1")
+    original = lookup("fixture", REQUEST)
+    changed = replace(REQUEST, **change)
+    connection.revision = (bundle(changed.definition_id, changed.revision),)
+    with pytest.raises(DefinitionError) as raised:
+        lookup("fixture", changed)
+    assert raised.value.code == "REVISION_CONFLICT"
+    connection.revision = (bundle("ack-analyst", 2),)
+    assert lookup("fixture", REQUEST) == original
+    assert not connection.writes and connection.commits == 2
+
+
+@pytest.mark.parametrize("present", [False, True])
+@pytest.mark.parametrize("failure", ["connect", "select", "commit"])
+def test_lookup_storage_failure(connection, monkeypatch, present, failure):
+    if present:
+        connection.existing = (UUID(int=1), "candidate-1", "ack-analyst", 2, "private-1")
+        assert lookup("fixture", REQUEST).instance_id == UUID(int=1)
+
+    def disconnect(*args, **kwargs):
+        raise psycopg.OperationalError("disconnected")
+
+    if failure == "connect":
+        monkeypatch.setattr(psycopg, "connect", disconnect)
+        monkeypatch.setattr("ai_compose_kit.migrate.open_connection", open_connection)
+    elif failure == "select":
+        execute = connection.execute
+
+        def interrupted(sql, params=()):
+            if sql.startswith("SELECT instance_id"):
+                disconnect()
+            return execute(sql, params)
+
+        monkeypatch.setattr(connection, "execute", interrupted)
+    else:
+        monkeypatch.setattr(connection, "commit", disconnect)
+    with pytest.raises(DefinitionError) as raised:
+        lookup("fixture", REQUEST)
+    assert raised.value.code == "STORAGE_ERROR"
+    assert not connection.writes
 
 
 def test_create_and_retry(connection):
@@ -116,7 +199,8 @@ def test_changed_request_before_write(connection, change):
 
 
 @pytest.mark.parametrize("state", ["missing_revision", "corrupt_revision", "old", "tampered", "empty"])
-def test_missing_or_corrupt_before_write(connection, state):
+@pytest.mark.parametrize("operation", [bind, lookup])
+def test_missing_or_corrupt_before_write(connection, state, operation):
     code = "STORAGE_ERROR"
     if state == "missing_revision":
         connection.revision = None
@@ -130,7 +214,7 @@ def test_missing_or_corrupt_before_write(connection, state):
     else:
         connection.history = []
     with pytest.raises(DefinitionError) as raised:
-        bind("fixture", REQUEST)
+        operation("fixture", REQUEST)
     assert raised.value.code == code
     assert not connection.writes and not connection.commits
 
@@ -168,7 +252,18 @@ def test_postgres_bindings(pg_store_db):
     pg, runtime, _, _, store, _, _ = pg_store_db
     assert store.import_bundle(bundle("ack-analyst", 2)) in {"created", "unchanged"}
     assert store.import_bundle(bundle("ack-analyst", 1)) in {"created", "unchanged"}
+    assert lookup(runtime, REQUEST) is None
+    with pg.connect(runtime, connect_timeout=5) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM ai_compose_kit.agent_identity WHERE application=%s AND request_ref=%s",
+            (REQUEST.application, REQUEST.request_ref),
+        ).fetchone() == (0,)
     first = bind(runtime, REQUEST)
+    assert lookup(runtime, REQUEST) == first
+    with pytest.raises(DefinitionError) as raised:
+        lookup(runtime, replace(REQUEST, private_ref="private-2"))
+    assert raised.value.code == "REVISION_CONFLICT"
+    assert lookup(runtime, REQUEST) == first
     assert bind(runtime, REQUEST) == first
     second = bind(runtime, replace(REQUEST, request_ref="other", private_ref="private-2"))
     assert first.instance_id != second.instance_id
