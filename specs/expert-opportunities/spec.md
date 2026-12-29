@@ -1,6 +1,6 @@
 # Expert opportunities
 
-Status: proposed slice for [issue #119](https://github.com/Stellatopia/ai-compose-kit/issues/119), following the [cross-app decision](https://github.com/kovercjm/anchor/blob/927936fe6e5cac120fe43656b564852e67b374aa/projects/stellatopia/decisions/2026-12-29-expert-identity-and-applications.md#从问题发现潜在专家). The [test design](test-design.md) lists verification. This slice only counts distinct host-reported abstract needs; it does not read source material, resolve identity, change permissions, nominate candidates or create experts.
+Status: proposed slice for [issue #119](https://github.com/Stellatopia/ai-compose-kit/issues/119), following the [cross-app decision](https://github.com/kovercjm/anchor/blob/6d2c4a9bc7d5b5bfc59846182235f1a64e412714/projects/stellatopia/decisions/2026-12-29-expert-identity-and-applications.md#从问题发现潜在专家). The [test design](test-design.md) lists verification. This slice only counts distinct host-reported abstract needs; it does not read source material, resolve identity, change permissions, nominate candidates or create experts.
 
 ## EO-01 — Input contract
 
@@ -22,4 +22,4 @@ Distinct needs are counted by the stable `(topic, need_ref)` pair. Repeated elig
 
 ## EO-03 — Output and isolation
 
-Return a deterministically sorted list (by topic) containing only topics with at least ten distinct eligible needs. Each item has exactly `topic`, `distinct_count` and `single_host`; `single_host` is true only when every distinct counted need in the topic has the same host. Topics below ten are omitted. Output carries no host names, need references, team breakdowns, source identifiers or original content. The function performs no source reads, storage, model calls, writes or creation; presenting an approved host name and any downstream nomination belong to other applications and scopes.
+Return a deterministically sorted list (by topic) containing every topic with at least one distinct eligible host-reported need. Each item has exactly `topic`, `distinct_count` and `single_host`; `single_host` is true only when every distinct counted need in the topic has the same host. Counts inform human review. Return an empty list when no needs qualify. Output carries no host names, need references, team breakdowns, source identifiers or original content. The function performs no source reads, storage, model calls, writes or creation; presenting an approved host name and any downstream nomination belong to other applications and scopes.
