@@ -10,7 +10,7 @@ Agent 定义工具库，近期以支持 My Associate 的重构为目标。当前
 
 一个 Issue 对应一个分支，每个分支只有一个写入人。
 先跑通主路径，再验证边界。保留已有测试与断言。
-使用 `uv sync --frozen --python 3.12`、`uv run ruff check ai_compose_kit tests` 和 `uv run pytest -q tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py`。涉及持久化时按仓库工作流跑隔离的 PostgreSQL 验证。
+使用 `uv sync --frozen --python 3.12`、`uv run ruff check ai_compose_kit tests` 和 `uv run pytest -q tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py tests/test_model_attempt.py`。涉及持久化时按仓库工作流跑隔离的 PostgreSQL 验证。
 
 ## 验证
 
