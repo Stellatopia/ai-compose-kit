@@ -13,7 +13,7 @@ from test_model_call import KEY, completion, reply, slow
 from ai_compose_kit import __main__ as cli
 from ai_compose_kit.definition import import_native
 from ai_compose_kit.errors import DefinitionError
-from ai_compose_kit.model import MODEL_INPUT_LIMIT_CHARS, ModelSettings
+from ai_compose_kit.model import MODEL_INPUT_LIMIT_CHARS, HttpModel, ModelSettings
 from ai_compose_kit.run import MAX_PROMPT_BYTES, RunRequest, run
 
 pytest_plugins = ("test_model_call",)
@@ -313,3 +313,98 @@ def test_library_error_is_sanitized(command, server):
     diagnostic = "".join(traceback.format_exception(caught.value))
     assert all(value not in diagnostic for value in (SYSTEM, PROMPT.decode().strip(), KEY))
     assert not server.requests
+
+
+@pytest.mark.parametrize("status", [200, 403])
+def test_response_credential_echo(command, server, status):
+    data = completion(content=f"answer {KEY}", finish="stop" if status == 200 else KEY)
+    data["model"] = KEY
+    data["error"] = {"code": KEY}
+    server.responses.append(reply(data, status))
+    code, out, err, _ = command[1]()
+    assert code == (0 if status == 200 else 4) and not err
+    result = json.loads(out)
+    assert result["response_model"] == "[redacted]"
+    assert result["attempt_log"][0]["provider_code"] == "[redacted]"
+    if status == 200:
+        assert result["output"] == "answer [redacted]"
+    else:
+        assert result["finish_reason"] == "[redacted]"
+        assert result["error"] == "MODEL_REJECTED"
+    assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("content", "\ud800"),
+        ("model", "\udfff"),
+        ("finish_reason", "\ud800"),
+        ("code", "\ud800"),
+        ("prompt_tokens", float("nan")),
+        ("prompt_tokens", float("inf")),
+        ("prompt_tokens", -float("inf")),
+        ("prompt_tokens", {"nested": KEY}),
+    ],
+)
+def test_invalid_response_field(command, server, field, value):
+    data = completion(reasoning="abc")
+    data["usage"] = {"completion_tokens": 7}
+    if field == "prompt_tokens":
+        data["usage"][field] = value
+    elif field == "code":
+        data["error"] = {field: value}
+    elif field == "model":
+        data[field] = value
+    elif field == "finish_reason":
+        data["choices"][0][field] = value
+    else:
+        data["choices"][0]["message"][field] = value
+    server.responses.append(reply(data))
+    code, out, err, _ = command[1]()
+    assert code == 4 and not err and out.count(b"\n") == 1
+    result = json.loads(out, parse_constant=pytest.fail)
+    assert result["error"] == "MODEL_FAILED" and "output" not in result
+    assert result["attempts"] == len(server.requests) == 1
+    assert result["attempt_log"][0]["result"] == "runtime-failed"
+    assert result["attempt_log"][0]["provider_code"] is None
+    assert result["response_model"] == (None if field == "model" else "reported")
+    assert result["finish_reason"] == (None if field == "finish_reason" else "stop")
+    assert result["usage"]["output_tokens"] == 7 and result["usage"]["input_tokens"] is None
+    assert result["reasoning_chars"] == 3
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_invalid_usage_preserves_retry(command, server, status):
+    server.responses.extend([reply({"usage": {"prompt_tokens": "0"}}, status), reply(completion())])
+    waits = []
+    model = HttpModel(server.settings, sleep=waits.append)
+    request = RunRequest("ack-sample", 2, None, None, None, PROMPT)
+    result, code = run(command[0], request, server.settings, model)
+    assert code == 0 and result["output"] == "answer"
+    assert waits == [2]
+    assert len(server.requests) == result["attempts"] == 2
+    assert [(entry["status"], entry["result"]) for entry in result["attempt_log"]] == [
+        (status, "runtime-unavailable"),
+        (200, "ok"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "status,provider_code,reason",
+    [(403, None, "runtime-rejected"), (400, "1261", "model-input-too-large")],
+)
+def test_invalid_usage_preserves_rejection(command, server, status, provider_code, reason):
+    data = {"usage": {"prompt_tokens": "0", "completion_tokens": 7}}
+    if provider_code:
+        data["error"] = {"code": provider_code}
+    server.responses.append(reply(data, status))
+    code, out, err, _ = command[1]()
+    assert code == 4 and not err
+    result = json.loads(out)
+    assert result["error"] == "MODEL_REJECTED"
+    assert result["attempts"] == len(server.requests) == 1
+    assert result["attempt_log"][0]["result"] == reason
+    assert result["attempt_log"][0]["provider_code"] == provider_code
+    assert result["usage"]["input_tokens"] is None
+    assert result["usage"]["output_tokens"] == 7
