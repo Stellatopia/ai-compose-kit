@@ -6,6 +6,7 @@ from enum import Enum
 from typing import Literal
 from uuid import UUID
 
+from ai_compose_kit.agent_identity import ApprovedRequest, Binding
 from ai_compose_kit.definition import validate_definition_id, validate_revision
 from ai_compose_kit.errors import DefinitionError
 
@@ -74,24 +75,6 @@ def _confirmed(result: object, proposal: Proposal, expected: str | None = None) 
     if expected is not None and result.identity != expected:
         return None
     return result.identity
-
-
-@dataclass(frozen=True)
-class ApprovedRequest:
-    """Fixed input matching the identity contract pending integration."""
-
-    application: str
-    request_ref: str
-    candidate_version: str
-    definition_id: str
-    revision: int
-    private_ref: str
-
-
-@dataclass(frozen=True)
-class Binding:
-    instance_id: UUID
-    request: ApprovedRequest
 
 
 def _approved(approval: Approval | None, proposal: Proposal) -> Approval:
