@@ -1,0 +1,48 @@
+{
+  "description": "Reserve item A07 oracle: two fixed recorded runs of one dataset revision and the hand-written comparison. Status records carry no metric; metric records carry a finite value.",
+  "dataset": {"dataset_id": "tech-review-001", "revision": 1},
+  "baseline": [
+    {"case_id": "c1", "status": "PASS"},
+    {"case_id": "c1", "metric": "m.accuracy", "value": 0.5},
+    {"case_id": "c2", "status": "FAIL"},
+    {"case_id": "c2", "metric": "m.latency_ms", "value": 100},
+    {"case_id": "c3", "status": "PASS"},
+    {"case_id": "c3", "metric": "m.accuracy", "value": 0.9},
+    {"case_id": "c4", "status": "PASS"},
+    {"case_id": "c4", "metric": "m.score", "value": 1.0},
+    {"case_id": "c5", "status": "ERROR"},
+    {"case_id": "c6", "status": "PASS"},
+    {"case_id": "c7", "status": "FAIL"}
+  ],
+  "candidate": [
+    {"case_id": "c1", "status": "PASS"},
+    {"case_id": "c1", "metric": "m.accuracy", "value": 0.75},
+    {"case_id": "c2", "status": "PASS"},
+    {"case_id": "c2", "metric": "m.latency_ms", "value": 120},
+    {"case_id": "c3", "status": "FAIL"},
+    {"case_id": "c3", "metric": "m.accuracy", "value": 0.905},
+    {"case_id": "c4", "status": "NOT_RUN"},
+    {"case_id": "c4", "metric": "m.score", "value": 0.995},
+    {"case_id": "c5", "status": "ERROR"},
+    {"case_id": "c8", "status": "PASS"}
+  ],
+  "higher_is_better": {"m.accuracy": true, "m.latency_ms": false, "m.score": true},
+  "tolerance": 0.01,
+  "expected": {
+    "dataset": {"dataset_id": "tech-review-001", "revision": 1},
+    "baseline_run_id": "baseline-1",
+    "candidate_run_id": "candidate-1",
+    "regressed": true,
+    "fixed": [{"case_id": "c2"}],
+    "regressions": [
+      {"case_id": "c2", "metric": "m.latency_ms", "delta": 20},
+      {"case_id": "c3", "from": "PASS", "to": "FAIL"},
+      {"case_id": "c4", "from": "PASS", "to": "NOT_RUN"},
+      {"case_id": "c6", "metric": null}
+    ],
+    "missing_in_candidate": [{"case_id": "c6", "metric": null}, {"case_id": "c7", "metric": null}],
+    "new_in_candidate": [{"case_id": "c8", "metric": null}],
+    "improved_count": 1,
+    "unchanged_count": 4
+  }
+}
