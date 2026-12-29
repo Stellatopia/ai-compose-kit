@@ -502,8 +502,8 @@ def test_real_model(model, variant, monkeypatch):
     original_loads = json.loads
     observed = {}
 
-    def capture(raw):
-        data = original_loads(raw)
+    def capture(raw, **kwargs):
+        data = original_loads(raw, **kwargs)
         if isinstance(data, dict) and data.get("choices"):
             message = data["choices"][0]["message"]
             observed["usage"] = data.get("usage")
@@ -526,6 +526,39 @@ def test_real_model(model, variant, monkeypatch):
     assert result.finish_reason == "stop"
     assert result.text and not result.text.startswith("<think>")
     assert [attempt.result for attempt in result.attempt_log] == ["ok"]
+
+
+@pytest.mark.parametrize(
+    "variant,invalid_number",
+    [("", None), ("low", None), ("high", None), ("max", None), ("low", "NaN"), ("low", "1e999")],
+)
+def test_real_model_capture(monkeypatch, capsys, variant, invalid_number):
+    settings = ModelSettings(
+        "http://127.0.0.1:11439/v1",
+        ("/bin/echo", KEY),
+        "zhipuai-coding-plan" if variant else "local",
+        16000,
+        10,
+    )
+    monkeypatch.setattr(ModelSettings, "from_env", lambda: settings)
+    response = completion("2", reasoning_content="abc")
+    response["usage"] = {"prompt_tokens": 7}
+    if invalid_number:
+        response["extra"] = float(invalid_number)
+    body = json.dumps(response).replace("Infinity", "1e999").encode()
+    client, peer = socket.socketpair()
+    with client, peer:
+        peer.sendall(reply(body))
+        monkeypatch.setattr(http.client.HTTPConnection, "connect", lambda conn: setattr(conn, "sock", client))
+        if invalid_number:
+            with pytest.raises(ModelError) as caught:
+                test_real_model("glm-5.4", variant, monkeypatch)
+            assert caught.value.code == "runtime-failed"
+            return
+        test_real_model("glm-5.4" if variant else "qwen3:1.7b-local", variant, monkeypatch)
+    output = capsys.readouterr().out
+    assert "usage={'prompt_tokens': 7}" in output
+    assert "reasoning_fields=['reasoning_content'] reasoning_chars=3" in output
 
 
 @pytest.mark.parametrize(

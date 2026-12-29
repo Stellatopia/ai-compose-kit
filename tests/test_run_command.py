@@ -8,12 +8,13 @@ from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from test_model_call import KEY, completion, reply, slow
+from test_model_call import KEY, REQUEST, completion, reply, slow
 
 from ai_compose_kit import __main__ as cli
+from ai_compose_kit import model
 from ai_compose_kit.definition import import_native
 from ai_compose_kit.errors import DefinitionError
-from ai_compose_kit.model import MODEL_INPUT_LIMIT_CHARS, HttpModel, ModelSettings
+from ai_compose_kit.model import MODEL_INPUT_LIMIT_CHARS, HttpModel, ModelError, ModelSettings
 from ai_compose_kit.run import MAX_PROMPT_BYTES, RunRequest, run
 
 pytest_plugins = ("test_model_call",)
@@ -408,3 +409,129 @@ def test_invalid_usage_preserves_rejection(command, server, status, provider_cod
     assert result["attempt_log"][0]["provider_code"] == provider_code
     assert result["usage"]["input_tokens"] is None
     assert result["usage"]["output_tokens"] == 7
+
+
+@pytest.mark.parametrize(
+    "secret,encoded,suffix",
+    [
+        (KEY, r"\u0073ynthetic-test-sentinel", '"}'),
+        ('synthetic"marker', r"synthetic\"marker", '"}'),
+        (KEY, "synthetic-test-sentine", ""),
+    ],
+)
+def test_diagnostic_echo(server, monkeypatch, secret, encoded, suffix):
+    monkeypatch.setattr(model, "read_key", lambda _: secret)
+    body = ('{"safe":"visible","message":"' + encoded + suffix).encode()
+    server.responses.append(reply(body, 400))
+    with pytest.raises(ModelError) as caught:
+        HttpModel(server.settings).complete(REQUEST)
+    error = caught.value
+    assert error.code == "runtime-rejected" and len(server.requests) == 1
+    assert "visible" in error.detail
+    for diagnostic in (error.detail, str(error), "".join(traceback.format_exception(error))):
+        assert secret not in diagnostic and encoded not in diagnostic
+
+
+def test_rotated_response_fields(server, monkeypatch):
+    prior = "synthetic-prior-marker"
+    keys = iter([prior, KEY])
+    monkeypatch.setattr(model, "read_key", lambda _: next(keys))
+    data = completion(content=prior + " " + KEY) | {"model": prior, "error": {"code": prior}}
+    server.responses.extend([reply({}, 503), reply(data)])
+    result = HttpModel(server.settings, sleep=lambda _: None).complete(REQUEST)
+    assert result.attempts == len(server.requests) == 2
+    assert result.text == "[redacted] [redacted]"
+    assert result.model == result.attempt_log[1].provider_code == "[redacted]"
+
+
+def test_numeric_usage_collision(command, server, monkeypatch):
+    monkeypatch.setattr(model, "read_key", lambda _: "93762844")
+    usage = {"prompt_tokens": 93762844, "completion_tokens": 93762845}
+    server.responses.append(reply(completion() | {"usage": usage}))
+    code, out, err, _ = command[1]()
+    assert code == 0 and not err and b"93762844" not in out
+    result = json.loads(out)
+    assert result["usage"]["input_tokens"] is None
+    assert result["usage"]["output_tokens"] == 93762845
+
+
+@pytest.mark.parametrize("content", [SYSTEM + PROMPT.decode(), PROMPT.decode().strip()])
+def test_full_input_echo(command, server, content):
+    server.responses.append(reply(completion(content=content + " safe")))
+    code, out, err, _ = command[1]()
+    assert code == 0 and not err
+    assert json.loads(out)["output"] == "[redacted]" * (1 + content.startswith(SYSTEM)) + " safe"
+
+
+@pytest.mark.parametrize("field", ["reasoning_content", "reasoning"])
+def test_reasoning_surrogate(command, server, field):
+    server.responses.append(reply(completion(**{field: "\ud800"})))
+    code, out, err, _ = command[1]()
+    assert code == 4 and not err and len(server.requests) == 1
+    result = json.loads(out)
+    assert result["error"] == "MODEL_FAILED" and "output" not in result
+    assert result["attempt_log"][0]["result"] == "runtime-failed"
+
+
+@pytest.mark.parametrize("provider_code", [1261, "1261"])
+def test_rotated_rejection(command, server, monkeypatch, provider_code):
+    keys = iter(["1261", KEY])
+    monkeypatch.setattr(model, "read_key", lambda _: next(keys))
+    server.responses.extend([reply({}, 503), reply({"error": {"code": provider_code}}, 400)])
+    with pytest.raises(ModelError) as caught:
+        HttpModel(server.settings, sleep=lambda _: None).complete(REQUEST)
+    error = caught.value
+    assert error.code == "model-input-too-large" and error.attempts == len(server.requests) == 2
+    assert error.attempt_log[1].provider_code == "[redacted]"
+    assert "1261" not in error.detail
+
+
+def test_trimmed_input_echo_preserves_fragments(command, server):
+    command[0].data = bundle(system="  synthetic system instruction  ")
+    server.responses.append(reply(completion(content="system instruction / " + SYSTEM)))
+    code, out, err, _ = command[1]()
+    assert code == 0 and not err and len(server.requests) == 1
+    assert json.loads(out)["output"] == "system instruction / [redacted]"
+
+
+@pytest.mark.parametrize("prompt", ["a", "red", "d", "redacted", "x"])
+def test_echo_marker_overlap(command, server, prompt):
+    server.responses.append(reply(completion(content=f"{KEY} {prompt} {KEY}")))
+    code, out, err, _ = command[1](prompt=prompt.encode())
+    assert code == 0 and not err and len(server.requests) == 1
+    assert json.loads(out)["output"] == "[redacted] [redacted] [redacted]"
+
+
+@pytest.mark.parametrize("raw", [b"safe data", b"safe text", b"safe response", b"Z" * 299 + b"a"])
+def test_complete_diagnostic_suffix(server, raw):
+    server.responses.append(reply(raw, 403))
+    request = model.ModelRequest("text block", "alpha", "a/b", 30)
+    with pytest.raises(ModelError) as caught:
+        HttpModel(server.settings).complete(request)
+    assert caught.value.code == "runtime-rejected" and len(server.requests) == 1
+    assert caught.value.detail.endswith(raw.decode())
+
+
+@pytest.mark.parametrize("length", [299, 300, 301, 307])
+def test_interrupted_diagnostic_suffix(server, monkeypatch, length):
+    key = "synth-" + "K" * (length - 165)
+    monkeypatch.setattr(model, "read_key", lambda _: key)
+    safe = "x" * 160
+    raw = (safe + key[:-1]).encode()
+    assert len(raw) == length
+    server.responses.append(reply(raw, 403).replace(b"Content-Length: ", b"Content-Length: 1"))
+    with pytest.raises(ModelError) as caught:
+        HttpModel(server.settings).complete(REQUEST)
+    error = caught.value
+    assert error.code == "runtime-rejected" and len(server.requests) == 1
+    assert error.detail.endswith(safe)
+    assert "synth-" not in str(error) and "synth-" not in "".join(traceback.format_exception(error))
+
+
+def test_escaped_diagnostic_marker_overlap(server):
+    raw = rb'{"safe":"\u8d44\u6599","message":"\u0073ynthetic-test-sentinel"}'
+    server.responses.append(reply(raw, 403))
+    request = model.ModelRequest("text block", "red", "a/b", 30)
+    with pytest.raises(ModelError) as caught:
+        HttpModel(server.settings).complete(request)
+    assert caught.value.detail.endswith(r'{"safe":"\u8d44\u6599","message":"[redacted]"}')

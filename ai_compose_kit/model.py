@@ -6,12 +6,14 @@ import http.client
 import json
 import math
 import os
+import re
 import shlex
 import socket
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from itertools import islice
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -168,7 +170,11 @@ def _text(message: dict) -> tuple[str, int]:
     reasoning = message.get("reasoning_content")
     if not isinstance(reasoning, str) or not reasoning.strip():
         reasoning = message.get("reasoning")
-    count = len(reasoning) if isinstance(reasoning, str) and reasoning.strip() else 0
+    if isinstance(reasoning, str) and reasoning.strip():
+        reasoning.encode("utf-8")
+        count = len(reasoning)
+    else:
+        count = 0
     content = message.get("content")
     text = content.lstrip() if isinstance(content, str) else ""
     if text.startswith("<think>"):
@@ -182,9 +188,16 @@ def _text(message: dict) -> tuple[str, int]:
 class _Attempt:
     """Own the connection and its deadline, including close-delimited responses."""
 
-    def __init__(self, deadline: float, key: str):
+    def __init__(self, deadline: float, keys: list[str], request: ModelRequest):
         self.deadline = deadline
-        self.key = key
+        self.key = keys[-1]
+        self.keys = keys
+        inputs = (request.system, request.prompt)
+        protected = set(keys)
+        for value in inputs:
+            if value.strip():
+                protected.update((value, value.strip()))
+        self.protected = sorted(protected, key=len, reverse=True)
         self.status = None
         self.provider_code = None
         self.expired = False
@@ -234,17 +247,15 @@ class _Attempt:
                     reason = "Response exceeds 8 MiB"
                     if response.length is not None:
                         reason += f" (Content-Length: {len(raw) + response.length})"
-                    raise ModelError("runtime-output-limit", self.detail(raw, reason))
+                    raise ModelError("runtime-output-limit", self.detail(raw, reason, interrupted=True))
                 if response.length:
                     raise http.client.IncompleteRead(raw, response.length)
         except (OSError, http.client.HTTPException, ValueError) as exc:
             if self.expired or isinstance(exc, TimeoutError) or time.monotonic() >= self.deadline:
                 raise _timeout() from None
             if isinstance(exc, (OSError, http.client.IncompleteRead)):
-                if self.status is not None and 300 <= self.status < 500 and self.status != 429:
-                    partial = exc.partial if isinstance(exc, http.client.IncompleteRead) else raw
-                    return self.parse(partial)
-                raise ModelError("runtime-unavailable", "Connection failed or interrupted") from None
+                partial = exc.partial if isinstance(exc, http.client.IncompleteRead) else raw
+                return self.parse(partial, interrupted=True)
             raise ModelError("runtime-failed", "Invalid HTTP response") from None
         finally:
             timer.cancel()
@@ -252,11 +263,92 @@ class _Attempt:
             timer.join()
         return self.parse(raw)
 
-    def detail(self, raw: bytes, reason: str) -> str:
-        excerpt = raw.decode("utf-8", errors="replace").replace(self.key, "[redacted]")[:300]
+    def _matches(self, value: str) -> Iterator[tuple[int, int]]:
+        # Search only the original text. Equal offsets favor the longest protected value.
+        matches = [(value.find(secret), secret) for secret in self.protected]
+        cursor = 0
+        while True:
+            next_match = min(
+                (item for item in matches if item[0] >= 0), key=lambda item: item[0], default=None
+            )
+            if next_match is None:
+                return
+            start, secret = next_match
+            cursor = start + len(secret)
+            yield start, cursor
+            matches = [
+                (value.find(secret, cursor) if 0 <= pos < cursor else pos, secret) for pos, secret in matches
+            ]
+
+    def redact(self, value: str) -> str:
+        return self._render(value, self._matches(value))
+
+    @staticmethod
+    def _render(value: str, spans: Iterator[tuple[int, int]]) -> str:
+        parts = []
+        cursor = 0
+        for start, end in spans:
+            if start >= cursor:
+                parts.extend((value[cursor:start], "[redacted]"))
+            cursor = max(cursor, end)
+        return "".join(parts) + value[cursor:]
+
+    def _escaped_spans(self, source: str, offset: int) -> Iterator[tuple[int, int]]:
+        try:
+            decoded = json.loads('"' + source + '"')
+        except ValueError:
+            yield offset, offset + len(source)
+            return
+
+        # Map decoded matches back to the original spelling without rewriting safe text.
+        matches = list(islice(self._matches(decoded), 300))
+        if not matches:
+            return
+        units = re.finditer(
+            r"\\u[dD][89aAbB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|"
+            r"\\u[0-9a-fA-F]{4}|\\.|[^\\]",
+            source,
+        )
+        index = 0
+        for start, end in matches:
+            first = next(islice(units, start - index, None))
+            last = next(islice(units, end - start - 2, None)) if end > start + 1 else first
+            yield offset + first.start(), offset + last.end()
+            index = end
+
+    def detail(self, raw: bytes, reason: str, *, interrupted: bool) -> str:
+        excerpt = raw.decode("utf-8", errors="replace")
+        if interrupted:
+            # A shorter complete match must not hide a longer truncated value.
+            cut = len(excerpt)
+            for secret in self.protected:
+                if excerpt.endswith(secret):
+                    continue
+                start = max(0, len(excerpt) - len(secret) + 1)
+                while (start := excerpt.find(secret[0], start, cut)) != -1:
+                    if secret.startswith(excerpt[start:]):
+                        cut = start
+                        break
+                    start += 1
+            excerpt = excerpt[:cut]
+
+        # Every match emits a marker, so later matches cannot affect the first 300 characters.
+        spans = list(islice(self._matches(excerpt), 300))
+        if excerpt.lstrip().startswith(("{", "[", '"')):
+            strings = r'"(?:[^"\\]++|\\.)*+("|\\?\Z)'
+            for match in re.finditer(strings, excerpt, flags=re.DOTALL):
+                token = match.group()
+                if match.group(1) != '"':
+                    spans.append(match.span())
+                elif "\\" in token:
+                    spans.extend(self._escaped_spans(token[1:-1], match.start() + 1))
+        elif "\\" in excerpt:
+            spans.extend(self._escaped_spans(excerpt, 0))
+
+        excerpt = self._render(excerpt, iter(sorted(spans)))[:300]
         return f"HTTP {self.status} {reason}: {excerpt}"
 
-    def parse(self, raw: bytes) -> tuple[str, dict]:
+    def parse(self, raw: bytes, *, interrupted: bool = False) -> tuple[str, dict]:
         invalid = False
 
         def number(value: str) -> float | None:
@@ -276,7 +368,7 @@ class _Attempt:
             except UnicodeEncodeError:
                 invalid = True
                 return None
-            return value.replace(self.key, "[redacted]")
+            return self.redact(value)
 
         try:
             data = _object(json.loads(raw.decode("utf-8"), parse_constant=number, parse_float=number))
@@ -285,10 +377,16 @@ class _Attempt:
         code = _object(data.get("error")).get("code")
         if type(code) in (str, int):
             self.provider_code = safe_string(str(code))
+        if interrupted and not (self.status is not None and 300 <= self.status < 500 and self.status != 429):
+            raise ModelError("runtime-unavailable", "Connection failed or interrupted") from None
         choices = data.get("choices")
         choice = _object(choices[0]) if isinstance(choices, list) and choices else {}
         finish = choice.get("finish_reason")
-        text, count = _text(_object(choice.get("message")))
+        try:
+            text, count = _text(_object(choice.get("message")))
+        except UnicodeEncodeError:
+            invalid = True
+            text, count = "", 0
         text = safe_string(text)
         usage = _usage(data.get("usage"))
         if usage is not None:
@@ -296,13 +394,15 @@ class _Attempt:
                 if field != "source" and value is not None and type(value) is not int:
                     invalid = True
                     usage[field] = None
+                elif type(value) is int and str(value) in self.keys:
+                    usage[field] = None
         metadata = {
             "finish_reason": safe_string(finish),
             "model": safe_string(data.get("model")),
             "usage": usage,
             "reasoning_chars": count,
         }
-        if finish == "model_context_window_exceeded" or (self.status == 400 and self.provider_code == "1261"):
+        if finish == "model_context_window_exceeded" or (self.status == 400 and str(code) == "1261"):
             error = "model-input-too-large"
         elif self.status == 429 or 500 <= self.status < 600:
             error = "runtime-unavailable"
@@ -317,7 +417,7 @@ class _Attempt:
             reason += f" provider_code={self.provider_code}"
         if finish == "length":
             reason += " finish_reason=length"
-        raise ModelError(error, self.detail(raw, reason), **metadata)
+        raise ModelError(error, self.detail(raw, reason, interrupted=interrupted), **metadata)
 
 
 class HttpModel:
@@ -347,6 +447,7 @@ class HttpModel:
         start = time.monotonic()
         deadline = start + self.settings.timeout_s
         logs = []
+        keys = []
         try:
             for n, delay in enumerate((0, 2, 4), 1):
                 if deadline - time.monotonic() <= delay:
@@ -356,10 +457,16 @@ class HttpModel:
                 if time.monotonic() >= deadline:
                     raise _timeout()
                 attempt_start = time.monotonic()
-                key = read_key(self.settings.token_command)
+                try:
+                    key = read_key(self.settings.token_command)
+                except ModelError:
+                    if time.monotonic() >= deadline:
+                        raise _timeout() from None
+                    raise
                 if time.monotonic() >= deadline:
                     raise _timeout()
-                attempt = _Attempt(deadline, key)
+                keys.append(key)
+                attempt = _Attempt(deadline, keys, request)
                 try:
                     text, metadata = attempt.send(self.settings.base_url, body)
                 except ModelError as error:

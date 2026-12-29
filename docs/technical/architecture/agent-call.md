@@ -22,5 +22,5 @@ Run the synthetic checks with Python 3.12 and frozen dependencies. The loopback 
 ```sh
 uv run ruff check ai_compose_kit tests
 uv run ruff format --check .
-uv run pytest -q -rs tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py
+uv run pytest -q -rs tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py tests/test_model_attempt.py
 ```
