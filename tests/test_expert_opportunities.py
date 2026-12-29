@@ -89,15 +89,15 @@ def test_second_host_split_topic_conflict_and_no_partial_success():
 
 
 def test_combined_rejections_only_return_second_topic_and_hide_raw_data():
-    records = topic_records("T", TEN[:9])
-    records.append(record("T", "Q09"))  # host retry
+    records = topic_records("excluded-topic-T", TEN[:9])
+    records.append(record("excluded-topic-T", "Q09"))  # host retry
     records.extend(
         [
-            record("T", "Q10", host=EXPERT, submitter="B"),
-            record("T", "Q11", host=EXPERT, submitter="C"),
-            record("T", "Q12", host=EXPERT, submitter="D"),
+            record("excluded-topic-T", "Q10", host=EXPERT, submitter="B"),
+            record("excluded-topic-T", "Q11", host=EXPERT, submitter="C"),
+            record("excluded-topic-T", "Q12", host=EXPERT, submitter="D"),
             # A non-host claim with another asserted host is rejected before conflict checks.
-            record("T", "Q09", host="Riley", submitter="B"),
+            record("excluded-topic-T", "Q09", host="Riley", submitter="B"),
         ]
     )
     records.extend(topic_records("U", TEN))
@@ -105,7 +105,7 @@ def test_combined_rejections_only_return_second_topic_and_hide_raw_data():
     result = count_host_reported_needs(records)
     assert result == [{"topic": "U", "distinct_count": 10, "single_host": True}]
     rendered = repr(result)
-    for hidden in (EXPERT, "B", "C", "D", "Q09", "Q10", "Q11", "Q12", "T"):
+    for hidden in (EXPERT, "Riley", "B", "C", "D", "Q09", "Q10", "Q11", "Q12", "excluded-topic-T"):
         assert hidden not in rendered
 
 
