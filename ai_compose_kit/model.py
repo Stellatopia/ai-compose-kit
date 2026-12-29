@@ -6,6 +6,7 @@ import http.client
 import json
 import math
 import os
+import re
 import shlex
 import socket
 import threading
@@ -168,7 +169,11 @@ def _text(message: dict) -> tuple[str, int]:
     reasoning = message.get("reasoning_content")
     if not isinstance(reasoning, str) or not reasoning.strip():
         reasoning = message.get("reasoning")
-    count = len(reasoning) if isinstance(reasoning, str) and reasoning.strip() else 0
+    if isinstance(reasoning, str) and reasoning.strip():
+        reasoning.encode("utf-8")
+        count = len(reasoning)
+    else:
+        count = 0
     content = message.get("content")
     text = content.lstrip() if isinstance(content, str) else ""
     if text.startswith("<think>"):
@@ -182,9 +187,16 @@ def _text(message: dict) -> tuple[str, int]:
 class _Attempt:
     """Own the connection and its deadline, including close-delimited responses."""
 
-    def __init__(self, deadline: float, key: str):
+    def __init__(self, deadline: float, keys: list[str], request: ModelRequest):
         self.deadline = deadline
-        self.key = key
+        self.key = keys[-1]
+        self.keys = keys
+        inputs = (request.system, request.prompt)
+        protected = set(keys)
+        for value in inputs:
+            if value.strip():
+                protected.update((value, value.strip()))
+        self.protected = sorted(protected, key=len, reverse=True)
         self.status = None
         self.provider_code = None
         self.expired = False
@@ -250,8 +262,39 @@ class _Attempt:
             timer.join()
         return self.parse(raw)
 
+    def redact(self, value: str) -> str:
+        for secret in self.protected:
+            value = value.replace(secret, "[redacted]")
+        return value
+
     def detail(self, raw: bytes, reason: str) -> str:
-        excerpt = raw.decode("utf-8", errors="replace").replace(self.key, "[redacted]")[:300]
+        def clean_string(token: str) -> str:
+            try:
+                value = json.loads(token)
+            except ValueError:
+                return '"[redacted]"'
+            cleaned = self.redact(value)
+            return token if cleaned == value else json.dumps(cleaned)
+
+        excerpt = raw.decode("utf-8", errors="replace")
+        # Preserve the original spelling of safe JSON strings, including in partial bodies.
+        if excerpt.lstrip().startswith(("{", "[", '"')):
+            excerpt = re.sub(
+                r'"(?:[^"\\]++|\\.)*+(?:"|\\?\Z)',
+                lambda match: clean_string(match.group()),
+                excerpt,
+                flags=re.DOTALL,
+            )
+        elif "\\" in excerpt:
+            excerpt = clean_string('"' + excerpt + '"')[1:-1]
+        excerpt = self.redact(excerpt)
+        if len(excerpt) <= 300:
+            for secret in self.protected:
+                for size in range(min(len(secret) - 1, len(excerpt)), 0, -1):
+                    if excerpt.endswith(secret[:size]):
+                        excerpt = excerpt[:-size]
+                        break
+        excerpt = excerpt[:300]
         return f"HTTP {self.status} {reason}: {excerpt}"
 
     def parse(self, raw: bytes, *, interrupted: bool = False) -> tuple[str, dict]:
@@ -274,7 +317,7 @@ class _Attempt:
             except UnicodeEncodeError:
                 invalid = True
                 return None
-            return value.replace(self.key, "[redacted]")
+            return self.redact(value)
 
         try:
             data = _object(json.loads(raw.decode("utf-8"), parse_constant=number, parse_float=number))
@@ -288,13 +331,19 @@ class _Attempt:
         choices = data.get("choices")
         choice = _object(choices[0]) if isinstance(choices, list) and choices else {}
         finish = choice.get("finish_reason")
-        text, count = _text(_object(choice.get("message")))
+        try:
+            text, count = _text(_object(choice.get("message")))
+        except UnicodeEncodeError:
+            invalid = True
+            text, count = "", 0
         text = safe_string(text)
         usage = _usage(data.get("usage"))
         if usage is not None:
             for field, value in usage.items():
                 if field != "source" and value is not None and type(value) is not int:
                     invalid = True
+                    usage[field] = None
+                elif type(value) is int and str(value) in self.keys:
                     usage[field] = None
         metadata = {
             "finish_reason": safe_string(finish),
@@ -347,6 +396,7 @@ class HttpModel:
         start = time.monotonic()
         deadline = start + self.settings.timeout_s
         logs = []
+        keys = []
         try:
             for n, delay in enumerate((0, 2, 4), 1):
                 if deadline - time.monotonic() <= delay:
@@ -364,7 +414,8 @@ class HttpModel:
                     raise
                 if time.monotonic() >= deadline:
                     raise _timeout()
-                attempt = _Attempt(deadline, key)
+                keys.append(key)
+                attempt = _Attempt(deadline, keys, request)
                 try:
                     text, metadata = attempt.send(self.settings.base_url, body)
                 except ModelError as error:
