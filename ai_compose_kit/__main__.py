@@ -11,6 +11,8 @@ from typing import NoReturn
 
 from ai_compose_kit.definition import MAX_DOCUMENT_BYTES, export_native, import_native, validate_bundle
 from ai_compose_kit.errors import EXIT_CODES, DefinitionError
+from ai_compose_kit.model import ModelError, ModelSettings
+from ai_compose_kit.run import MAX_PROMPT_BYTES, RunRequest, run, validate_model_option, validate_request_id
 from ai_compose_kit.store import MAX_LIST_LIMIT, RevisionStore
 
 
@@ -26,6 +28,16 @@ def _parse_int_arg(raw: str) -> int:
     if not _ASCII_INT_RE.fullmatch(raw):
         raise DefinitionError("USAGE", "Expected integer option")
     return int(raw)
+
+
+def _parse_timeout(raw: str) -> int:
+    try:
+        seconds = _parse_int_arg(raw)
+    except ValueError:
+        raise DefinitionError("USAGE") from None
+    if not 1 <= seconds <= 3600:
+        raise DefinitionError("USAGE")
+    return seconds
 
 
 def _build_parser() -> _SanitizedArgumentParser:
@@ -78,6 +90,13 @@ def _build_parser() -> _SanitizedArgumentParser:
         "--revision", required=True, type=_parse_int_arg, help="Explicit positive integer revision"
     )
 
+    p_run = sub.add_parser("run", help="Run one stored revision with a prompt from stdin", allow_abbrev=False)
+    p_run.add_argument("--id", dest="definition_id", required=True)
+    p_run.add_argument("--revision", required=True, type=_parse_int_arg)
+    p_run.add_argument("--request-id", type=validate_request_id)
+    p_run.add_argument("--model", type=validate_model_option)
+    p_run.add_argument("--timeout-s", type=_parse_timeout)
+
     return parser
 
 
@@ -115,6 +134,23 @@ def _run(argv: list[str]) -> int:
         ns = parser.parse_args(argv)
     except SystemExit as exc:
         return 0 if exc.code == 0 else EXIT_CODES["USAGE"]
+
+    if ns.command == "run":
+        try:
+            settings = ModelSettings.from_env()
+        except ModelError:
+            raise DefinitionError("MODEL_UNAVAILABLE") from None
+        request = RunRequest(
+            definition_id=ns.definition_id,
+            revision=ns.revision,
+            request_id=ns.request_id,
+            model=ns.model,
+            timeout_s=ns.timeout_s,
+            prompt=sys.stdin.buffer.read(MAX_PROMPT_BYTES + 1),
+        )
+        record, exit_code = run(_require_store(), request, settings)
+        _write_json_stdout(record)
+        return exit_code
 
     if ns.command == "validate":
         validate_bundle(_read_file(ns.file))
