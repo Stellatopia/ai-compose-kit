@@ -241,10 +241,8 @@ class _Attempt:
             if self.expired or isinstance(exc, TimeoutError) or time.monotonic() >= self.deadline:
                 raise _timeout() from None
             if isinstance(exc, (OSError, http.client.IncompleteRead)):
-                if self.status is not None and 300 <= self.status < 500 and self.status != 429:
-                    partial = exc.partial if isinstance(exc, http.client.IncompleteRead) else raw
-                    return self.parse(partial)
-                raise ModelError("runtime-unavailable", "Connection failed or interrupted") from None
+                partial = exc.partial if isinstance(exc, http.client.IncompleteRead) else raw
+                return self.parse(partial, interrupted=True)
             raise ModelError("runtime-failed", "Invalid HTTP response") from None
         finally:
             timer.cancel()
@@ -256,7 +254,7 @@ class _Attempt:
         excerpt = raw.decode("utf-8", errors="replace").replace(self.key, "[redacted]")[:300]
         return f"HTTP {self.status} {reason}: {excerpt}"
 
-    def parse(self, raw: bytes) -> tuple[str, dict]:
+    def parse(self, raw: bytes, *, interrupted: bool = False) -> tuple[str, dict]:
         invalid = False
 
         def number(value: str) -> float | None:
@@ -285,6 +283,8 @@ class _Attempt:
         code = _object(data.get("error")).get("code")
         if type(code) in (str, int):
             self.provider_code = safe_string(str(code))
+        if interrupted and not (self.status is not None and 300 <= self.status < 500 and self.status != 429):
+            raise ModelError("runtime-unavailable", "Connection failed or interrupted") from None
         choices = data.get("choices")
         choice = _object(choices[0]) if isinstance(choices, list) and choices else {}
         finish = choice.get("finish_reason")
@@ -302,7 +302,7 @@ class _Attempt:
             "usage": usage,
             "reasoning_chars": count,
         }
-        if finish == "model_context_window_exceeded" or (self.status == 400 and self.provider_code == "1261"):
+        if finish == "model_context_window_exceeded" or (self.status == 400 and str(code) == "1261"):
             error = "model-input-too-large"
         elif self.status == 429 or 500 <= self.status < 600:
             error = "runtime-unavailable"
@@ -356,7 +356,12 @@ class HttpModel:
                 if time.monotonic() >= deadline:
                     raise _timeout()
                 attempt_start = time.monotonic()
-                key = read_key(self.settings.token_command)
+                try:
+                    key = read_key(self.settings.token_command)
+                except ModelError:
+                    if time.monotonic() >= deadline:
+                        raise _timeout() from None
+                    raise
                 if time.monotonic() >= deadline:
                     raise _timeout()
                 attempt = _Attempt(deadline, key)
