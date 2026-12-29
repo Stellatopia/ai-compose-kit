@@ -19,6 +19,8 @@ TABLE = SCHEMA + ".agent_definition_revision"
 LEDGER = SCHEMA + ".schema_migration"
 MIGRATION_SQL = ROOT / "ai_compose_kit" / "migrations" / "0001_agent_definition.sql"
 MIGRATION_VERSION = MIGRATION_SQL.stem
+IDENTITY_SQL = MIGRATION_SQL.with_name("0002_agent_identity.sql")
+IDENTITY = SCHEMA + ".agent_identity"
 ID = re.compile(r"ack_test_[a-z0-9_]+")
 INSTANCE_IDENTITY_SQL = (
     "SELECT current_database() || '|' || d.oid || '|' || "
@@ -44,6 +46,13 @@ def expected_migration_checksum():
     return hashlib.sha256(MIGRATION_SQL.read_bytes()).hexdigest()
 
 
+def expected_history():
+    return [
+        (MIGRATION_VERSION, expected_migration_checksum()),
+        (IDENTITY_SQL.stem, hashlib.sha256(IDENTITY_SQL.read_bytes()).hexdigest()),
+    ]
+
+
 def grant_runtime_privileges(conn, sql, runtime_role):
     role = sql.Identifier(runtime_role)
     conn.execute(sql.SQL("GRANT USAGE ON SCHEMA ai_compose_kit TO {}").format(role))
@@ -51,6 +60,7 @@ def grant_runtime_privileges(conn, sql, runtime_role):
     conn.execute(
         sql.SQL("GRANT SELECT, INSERT ON ai_compose_kit.agent_definition_revision TO {}").format(role)
     )
+    conn.execute(sql.SQL("GRANT SELECT, INSERT ON ai_compose_kit.agent_identity TO {}").format(role))
 
 
 def command(*args, db=None, migration=None):
@@ -71,9 +81,15 @@ def command(*args, db=None, migration=None):
     )
 
 
-@pytest.fixture(scope="module")
-def disposable_env():
+_VERIFIED_INSTANCE = pytest.StashKey[tuple]()
+
+
+@pytest.fixture(scope="session")
+def disposable_env(request):
     """Verify the job-owned disposable PostgreSQL 16 instance before any DDL or product call."""
+    # Imported fixtures have distinct pytest definitions per module, even at session scope.
+    if _VERIFIED_INSTANCE in request.session.stash:
+        return request.session.stash[_VERIFIED_INSTANCE]
     assert required_env("AICOMPOSEKIT_TEST_DISPOSABLE") == "1"
     name = required_env("AICOMPOSEKIT_TEST_DATABASE_NAME")
     assert ID.fullmatch(name)
@@ -117,7 +133,9 @@ def disposable_env():
             "SELECT pg_has_role(%s, %s, 'MEMBER')", (runtime_role, migration_role)
         ).fetchone()[0]
 
-    return pg, sql, runtime, migration, runtime_role, migration_role, store_api, migration_api, error
+    verified = (pg, sql, runtime, migration, runtime_role, migration_role, store_api, migration_api, error)
+    request.session.stash[_VERIFIED_INSTANCE] = verified
+    return verified
 
 
 def test_uninitialized_schema_rejected_without_provisioning(disposable_env):
@@ -159,17 +177,17 @@ def test_cli_migrate_requires_migration_url(disposable_env):
     assert json.loads(result.stderr) == {"error": "STORAGE_ERROR"}
 
 
-def test_explicit_migration_fresh_repeat_and_checksum(disposable_env):
+def test_explicit_migration_fresh_repeat_and_checksum(disposable_env, tmp_path):
     pg, sql, _, migration, runtime_role, _, _, _, _ = disposable_env
     with pg.connect(migration, connect_timeout=5) as conn:
         assert conn.execute("SELECT to_regnamespace(%s)", (SCHEMA,)).fetchone()[0] is None
     result = command("ai_compose_kit.migrate", migration=migration)
     assert result.returncode == 0, "Explicit test migration failed"
     assert result.stderr == b""
-    expected_history = [(MIGRATION_VERSION, expected_migration_checksum())]
+    expected = expected_history()
     with pg.connect(migration, connect_timeout=5) as conn:
         history = conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall()
-        assert history == expected_history
+        assert history == expected
         grant_runtime_privileges(conn, sql, runtime_role)
     repeat = command("ai_compose_kit.migrate", migration=migration)
     assert repeat.returncode == 0
@@ -177,8 +195,54 @@ def test_explicit_migration_fresh_repeat_and_checksum(disposable_env):
     with pg.connect(migration, connect_timeout=5) as conn:
         assert (
             conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall()
-            == expected_history
+            == expected
         )
+        # Reset only the empty tables just created in this verified disposable database.
+        assert conn.execute(INSTANCE_IDENTITY_SQL).fetchone()[0] == required_env(
+            "AICOMPOSEKIT_TEST_INSTANCE_IDENTITY"
+        )
+        for table in (IDENTITY, TABLE):
+            assert conn.execute("SELECT count(*) FROM " + table).fetchone()[0] == 0
+        for table in (IDENTITY, TABLE, LEDGER):
+            conn.execute("DROP TABLE " + table)
+        conn.execute("DROP SCHEMA " + SCHEMA)
+
+    from ai_compose_kit.agent_identity import ApprovedRequest, bind
+
+    _, _, runtime, _, _, _, store_api, migration_api, error = disposable_env
+    (tmp_path / MIGRATION_SQL.name).write_bytes(MIGRATION_SQL.read_bytes())
+    assert migration_api.apply(migration, tmp_path) == [MIGRATION_VERSION]
+    data = bundle("ack-upgrade", 2)
+    request = ApprovedRequest("app", "upgrade", "candidate", "ack-upgrade", 2, "upgrade-private")
+    with pg.connect(migration, connect_timeout=5) as conn:
+        conn.execute("INSERT INTO " + TABLE + " VALUES (%s,%s,%s)", ("ack-upgrade", 2, data))
+        conn.execute(
+            sql.SQL("GRANT USAGE ON SCHEMA ai_compose_kit TO {}").format(sql.Identifier(runtime_role))
+        )
+        conn.execute(
+            sql.SQL("GRANT SELECT ON ai_compose_kit.schema_migration TO {}").format(
+                sql.Identifier(runtime_role)
+            )
+        )
+    with pytest.raises(error) as raised:
+        bind(runtime, request)
+    assert raised.value.code == "STORAGE_ERROR"
+    with pytest.raises(error) as raised:
+        migration_api.apply(runtime)
+    assert raised.value.code == "STORAGE_ERROR"
+    with pg.connect(migration, connect_timeout=5) as conn:
+        assert conn.execute("SELECT version, checksum FROM " + LEDGER).fetchall() == expected[:1]
+        assert conn.execute("SELECT to_regclass(%s)", (IDENTITY,)).fetchone()[0] is None
+    assert migration_api.apply(migration) == [IDENTITY_SQL.stem]
+    with pg.connect(migration, connect_timeout=5) as conn:
+        grant_runtime_privileges(conn, sql, runtime_role)
+        assert (
+            conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall()
+            == expected
+        )
+    assert store_api.RevisionStore(runtime).get_bundle("ack-upgrade", 2) == data
+    with pg.connect(migration, connect_timeout=5) as conn:
+        conn.execute("DELETE FROM " + TABLE + " WHERE definition_id=%s", ("ack-upgrade",))
 
 
 @pytest.fixture(scope="module")
@@ -197,11 +261,9 @@ def store_db(disposable_env):
                     "checksum text NOT NULL CHECK (checksum ~ '^[0-9a-f]{64}$'), "
                     "applied_at timestamptz NOT NULL DEFAULT now())"
                 )
-                conn.execute(MIGRATION_SQL.read_text(encoding="utf-8"), prepare=False)
-                conn.execute(
-                    "INSERT INTO " + LEDGER + " (version, checksum) VALUES (%s, %s)",
-                    (MIGRATION_VERSION, expected_migration_checksum()),
-                )
+                for asset, entry in zip((MIGRATION_SQL, IDENTITY_SQL), expected_history(), strict=True):
+                    conn.execute(asset.read_text(encoding="utf-8"), prepare=False)
+                    conn.execute("INSERT INTO " + LEDGER + " (version, checksum) VALUES (%s, %s)", entry)
         grant_runtime_privileges(conn, sql, runtime_role)
     return pg, runtime, migration, runtime_role, store_api.RevisionStore(runtime), migration_api, error
 
@@ -488,6 +550,9 @@ def test_pagination_and_runtime_permissions(store_db):
 
     # Denied runtime DML and DDL on both revisions and migration ledger.
     for statement in (
+        "UPDATE " + IDENTITY + " SET revision=revision",
+        "DELETE FROM " + IDENTITY,
+        "TRUNCATE " + IDENTITY,
         "UPDATE " + TABLE + " SET revision=revision",
         "DELETE FROM " + TABLE,
         "TRUNCATE " + TABLE,
@@ -609,7 +674,10 @@ def test_invalid_stored_bytes_identity_and_ledger_history(store_db):
 
     # 1) Tampered checksum: migrate and runtime refuse without rewriting ledger.
     with pg.connect(migration, connect_timeout=5) as conn:
-        version, checksum = conn.execute("SELECT version, checksum FROM " + LEDGER).fetchone()
+        version, checksum = conn.execute(
+            "SELECT version, checksum FROM " + LEDGER + " ORDER BY version"
+        ).fetchone()
+        assert (version, checksum) == expected_history()[0]
         wrong = "0" * 64 if checksum != "0" * 64 else "1" * 64
         conn.execute("UPDATE " + LEDGER + " SET checksum=%s WHERE version=%s", (wrong, version))
     try:
@@ -619,6 +687,11 @@ def test_invalid_stored_bytes_identity_and_ledger_history(store_db):
         )
         with pytest.raises(error) as raised:
             store.list_revisions()
+        assert raised.value.code == "STORAGE_ERROR"
+        from ai_compose_kit.agent_identity import ApprovedRequest, bind
+
+        with pytest.raises(error) as raised:
+            bind(runtime, ApprovedRequest("app", "tamper", "candidate", "ack-analyst", 2, "private"))
         assert raised.value.code == "STORAGE_ERROR"
         with pg.connect(migration, connect_timeout=5) as conn:
             assert (
@@ -642,7 +715,7 @@ def test_invalid_stored_bytes_identity_and_ledger_history(store_db):
         assert raised.value.code == "STORAGE_ERROR"
         with pg.connect(migration, connect_timeout=5) as conn:
             rows = conn.execute("SELECT version, checksum FROM " + LEDGER + " ORDER BY version").fetchall()
-            assert rows == [(version, checksum), unknown_row]
+            assert rows == [*expected_history(), unknown_row]
     finally:
         with pg.connect(migration, connect_timeout=5) as conn:
             conn.execute("DELETE FROM " + LEDGER + " WHERE version=%s", (unknown_row[0],))
@@ -661,6 +734,5 @@ def test_invalid_stored_bytes_identity_and_ledger_history(store_db):
             assert conn.execute("SELECT version, checksum FROM " + LEDGER).fetchall() == []
     finally:
         with pg.connect(migration, connect_timeout=5) as conn:
-            conn.execute(
-                "INSERT INTO " + LEDGER + " (version, checksum) VALUES (%s, %s)", (version, checksum)
-            )
+            for entry in expected_history():
+                conn.execute("INSERT INTO " + LEDGER + " (version, checksum) VALUES (%s, %s)", entry)
