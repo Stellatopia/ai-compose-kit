@@ -75,8 +75,9 @@ def validate_model_option(value: str) -> str:
     return value
 
 
-def _authorize(config: dict, requested: str | None, provider_id: str) -> tuple[str, str]:
-    reference = config.get("model")
+def _authorize(
+    config: dict, reference: str | dict | None, requested: str | None, provider_id: str
+) -> tuple[str, str]:
     if config.get("disabled") or config["mode"] == "subagent" or reference is None:
         raise DefinitionError("UNAUTHORIZED")
     if isinstance(reference, str):
@@ -90,6 +91,11 @@ def _authorize(config: dict, requested: str | None, provider_id: str) -> tuple[s
     if variant not in ("", "low", "high", "max"):
         raise DefinitionError("UNSUPPORTED_POLICY")
     return name, variant
+
+
+def _model_ref(provider: str, name: str, variant: str) -> str:
+    base = f"{provider}/{name}"
+    return f"{base}#{variant}" if variant else base
 
 
 def _decode_prompt(raw: bytes, system: str) -> str:
@@ -113,9 +119,7 @@ def _version() -> str:
         return "unknown"
 
 
-def run(
-    source: BundleSource, request: RunRequest, settings: ModelSettings, model: Model | None = None
-) -> tuple[dict, int]:
+def _prepare(source: BundleSource, request: RunRequest) -> tuple[dict, bytes]:
     if request.request_id is not None:
         validate_request_id(request.request_id)
     if request.model is not None:
@@ -125,9 +129,27 @@ def run(
     ):
         raise DefinitionError("USAGE")
     bundle = source.get_bundle(request.definition_id, request.revision)
-    definition, canonical = parse_and_validate_bundle(bundle)
+    return parse_and_validate_bundle(bundle)
+
+
+def run(
+    source: BundleSource, request: RunRequest, settings: ModelSettings, model: Model | None = None
+) -> tuple[dict, int]:
+    definition, canonical = _prepare(source, request)
     config = definition["native_config"]
-    name, variant = _authorize(config, request.model, settings.provider_id)
+    selection = _authorize(config, config.get("model"), request.model, settings.provider_id)
+    return _execute(request, settings, model, config, canonical, selection)
+
+
+def _execute(
+    request: RunRequest,
+    settings: ModelSettings,
+    model: Model | None,
+    config: dict,
+    canonical: bytes,
+    selection: tuple[str, str],
+) -> tuple[dict, int]:
+    name, variant = selection
     prompt = _decode_prompt(request.prompt, config["system"])
     if request.timeout_s is not None:
         settings = replace(settings, timeout_s=request.timeout_s)
@@ -135,9 +157,6 @@ def run(
         model = HttpModel(settings)
     call = ModelRequest(config["system"], prompt, name, settings.output_limit, variant)
     run_id = str(uuid.uuid4())
-    short_name = f"{settings.provider_id}/{name}"
-    if variant:
-        short_name += f"#{variant}"
     record = {
         "schema_version": 1,
         "run_id": run_id,
@@ -146,7 +165,7 @@ def run(
         "definition_revision": request.revision,
         "definition_digest": hashlib.sha256(canonical).hexdigest(),
         "harness": {"id": "ai-compose-kit", "version": _version()},
-        "model": short_name,
+        "model": _model_ref(settings.provider_id, name, variant),
         "tool_policy": "deny-all",
         "request": {
             "model": name,
