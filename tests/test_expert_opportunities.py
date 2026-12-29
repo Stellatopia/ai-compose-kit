@@ -50,19 +50,30 @@ def test_unknown_source_field_is_rejected_without_echoing_content():
     assert sentinel not in str(caught.value)
 
 
-def test_retry_absent_ineligible_and_non_host_do_not_reach_threshold():
+def test_single_need_retry_and_empty_scope():
+    single = record("T", "Q01")
+    expected = [{"topic": "T", "distinct_count": 1, "single_host": True}]
+    assert count_host_reported_needs([single]) == expected
+    assert count_host_reported_needs([single, single]) == expected
+    assert count_host_reported_needs([]) == []
+    assert count_host_reported_needs([{**single, "eligible": False}]) == []
+    assert count_host_reported_needs([{**single, "submitter": "B"}]) == []
+
+
+def test_retry_absent_ineligible_and_non_host_keep_count_at_nine():
+    expected = [{"topic": "T", "distinct_count": 9, "single_host": True}]
     nine = topic_records("T", TEN[:9])
-    assert count_host_reported_needs(nine) == []
+    assert count_host_reported_needs(nine) == expected
 
     retried = nine + [record("T", "Q09")]
-    assert count_host_reported_needs(retried) == []
+    assert count_host_reported_needs(retried) == expected
 
     records = topic_records("T", TEN[:9])
     records.append(record("T", "Q10", eligible=False))
-    assert count_host_reported_needs(records) == []
+    assert count_host_reported_needs(records) == expected
 
     non_host = nine + [record("T", "Q10", host=EXPERT, submitter="B")]
-    assert count_host_reported_needs(non_host) == []
+    assert count_host_reported_needs(non_host) == expected
 
 
 def test_second_host_split_topic_conflict_and_no_partial_success():
@@ -73,7 +84,12 @@ def test_second_host_split_topic_conflict_and_no_partial_success():
     ]
 
     split = topic_records("T", TEN[:9]) + [record("U", "Q10")]
-    assert count_host_reported_needs(split) == []
+    expected = [
+        {"topic": "T", "distinct_count": 9, "single_host": True},
+        {"topic": "U", "distinct_count": 1, "single_host": True},
+    ]
+    assert count_host_reported_needs(split) == expected
+    assert count_host_reported_needs(split[::-1]) == expected
 
     valid_u = topic_records("U", TEN)
     conflict = topic_records("T", TEN[:9]) + [
@@ -88,7 +104,7 @@ def test_second_host_split_topic_conflict_and_no_partial_success():
             assert raw not in message
 
 
-def test_combined_rejections_only_return_second_topic_and_hide_raw_data():
+def test_combined_rejections_return_both_topics_and_hide_raw_data():
     records = topic_records("excluded-topic-T", TEN[:9])
     records.append(record("excluded-topic-T", "Q09"))  # host retry
     records.extend(
@@ -102,10 +118,16 @@ def test_combined_rejections_only_return_second_topic_and_hide_raw_data():
     )
     records.extend(topic_records("U", TEN))
 
+    sentinel = "rejected-only-topic"
+    records.append(record(sentinel, "Q01", submitter="B"))
     result = count_host_reported_needs(records)
-    assert result == [{"topic": "U", "distinct_count": 10, "single_host": True}]
+    assert result == [
+        {"topic": "U", "distinct_count": 10, "single_host": True},
+        {"topic": "excluded-topic-T", "distinct_count": 9, "single_host": True},
+    ]
+    assert count_host_reported_needs(records[::-1]) == result
     rendered = repr(result)
-    for hidden in (EXPERT, "Riley", "B", "C", "D", "Q09", "Q10", "Q11", "Q12", "excluded-topic-T"):
+    for hidden in (EXPERT, "Riley", "B", "C", "D", "Q09", "Q10", "Q11", "Q12", sentinel):
         assert hidden not in rendered
 
 

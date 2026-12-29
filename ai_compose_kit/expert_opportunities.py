@@ -11,7 +11,6 @@ from collections.abc import Mapping, Sequence
 
 from ai_compose_kit.errors import DefinitionError
 
-MIN_DISTINCT_NEEDS = 10
 RECORD_FIELDS = frozenset({"topic", "need_ref", "host", "submitter", "eligible"})
 
 
@@ -42,7 +41,7 @@ def _validated_record(raw: object) -> tuple[str, str, str, str, bool]:
 
 
 def count_host_reported_needs(records: object) -> list[dict[str, object]]:
-    """Return eligible topics with at least ten distinct host-reported needs.
+    """Return eligible topics with one or more distinct host-reported needs.
 
     ``eligible`` is the trusted upstream scope. Missing or malformed scope
     rejects the input instead of counting every record. Entries whose submitter
@@ -78,5 +77,4 @@ def count_host_reported_needs(records: object) -> list[dict[str, object]]:
             "single_host": len(topic_hosts[topic]) == 1,
         }
         for topic, count in sorted(topic_counts.items())
-        if count >= MIN_DISTINCT_NEEDS
     ]
