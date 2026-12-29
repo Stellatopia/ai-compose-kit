@@ -4,6 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from typing import Literal
+from uuid import UUID
 
 from ai_compose_kit.definition import validate_definition_id, validate_revision
 from ai_compose_kit.errors import DefinitionError
@@ -30,11 +31,14 @@ class Proposal:
     definition_id: str
     revision: int
     private_ref: str
+    task: str | None = None
 
     def __post_init__(self):
         for value in (self.app, self.request, self.name, self.duties, self.binding, self.private_ref):
             if not _valid_text(value):
                 raise DefinitionError("INVALID_INPUT")
+        if self.task is not None and not _valid_text(self.task):
+            raise DefinitionError("INVALID_INPUT")
         validate_definition_id(self.definition_id)
         validate_revision(self.version)
         validate_revision(self.revision)
@@ -72,23 +76,25 @@ def _confirmed(result: object, proposal: Proposal, expected: str | None = None) 
     return result.identity
 
 
-def create_expert(
-    current_app: str,
-    proposal: Proposal,
-    *,
-    read_approval: Callable[[str, str], Approval | None],
-    lookup: Callable[[str, str], Receipt | Lookup],
-    submit: Callable[[Proposal], str | None],
-) -> str | None:
-    """Return a selected or confirmed identity, or None when confirmation is pending.
+@dataclass(frozen=True)
+class ApprovedRequest:
+    """Fixed input matching the identity contract pending integration."""
 
-    The trusted host supplies the current proposal and callbacks. Only the atomic
-    store may decide that a request is absent and eligible for first submission.
-    """
-    if type(proposal) is not Proposal or not _valid_text(current_app) or proposal.app != current_app:
-        raise DefinitionError("UNAUTHORIZED")
-    key = (current_app, proposal.request)
-    approval = read_approval(*key)
+    application: str
+    request_ref: str
+    candidate_version: str
+    definition_id: str
+    revision: int
+    private_ref: str
+
+
+@dataclass(frozen=True)
+class Binding:
+    instance_id: UUID
+    request: ApprovedRequest
+
+
+def _approved(approval: Approval | None, proposal: Proposal) -> Approval:
     if (
         type(approval) is not Approval
         or type(approval.reviewer) is not str
@@ -98,10 +104,91 @@ def create_expert(
         or type(approval.decision) is not str
     ):
         raise DefinitionError("UNAUTHORIZED")
+    return approval
+
+
+def _confirm_binding(result: object, request: ApprovedRequest, expected: object = None) -> str | None:
+    if (
+        type(result) is not Binding
+        or type(result.instance_id) is not UUID
+        or type(result.request) is not ApprovedRequest
+        or type(result.request.revision) is not int
+        or result.request != request
+        or (expected is not None and expected != result)
+    ):
+        return None
+    return str(result.instance_id)
+
+
+def _bind_once(approval, read_approval, lookup, submit, claim_first):
+    snapshot = approval.proposal
+    key = (snapshot.app, snapshot.request)
+    request = ApprovedRequest(
+        *key, str(snapshot.version), snapshot.definition_id, snapshot.revision, snapshot.private_ref
+    )
+    existing = lookup(*key)
+    if existing is not Lookup.ABSENT:
+        return _confirm_binding(existing, request)
+    if claim_first(*key) is not True:
+        return None
+    if _approved(read_approval(*key), snapshot) != approval:
+        raise DefinitionError("UNAUTHORIZED")
+    try:
+        expected = submit(request)
+    except TimeoutError:
+        expected = None
+    except DefinitionError as error:
+        if error.code != "STORAGE_ERROR":
+            raise
+        expected = None
+    result = lookup(*key)
+    if _confirm_binding(expected, request) is None:
+        return None
+    return _confirm_binding(result, request, expected)
+
+
+def create_expert(
+    current_app: str,
+    proposal: Proposal,
+    *,
+    read_approval: Callable[[str, str], Approval | None],
+    lookup: Callable[[str, str], Receipt | Binding | Lookup],
+    submit: Callable[[Proposal], str | None] | Callable[[ApprovedRequest], Binding],
+    claim_first: Callable[[str, str], bool] | None = None,
+) -> str | None:
+    """Return a selected or confirmed identity, or None when confirmation is pending.
+
+    Task proposals require claim_first. The host must atomically consume durable
+    first-submission eligibility for the original application and request.
+    Legacy callers supply receipts and own their submission gate.
+    """
+    if type(proposal) is not Proposal or not _valid_text(current_app) or proposal.app != current_app:
+        raise DefinitionError("UNAUTHORIZED")
+    key = (current_app, proposal.request)
+    if (proposal.task is None) != (claim_first is None):
+        raise DefinitionError("UNAUTHORIZED")
+    try:
+        approval = _approved(read_approval(*key), proposal)
+    except TimeoutError:
+        return None
+    except DefinitionError as error:
+        if error.code != "STORAGE_ERROR":
+            raise
+        return None
     if approval.decision == "reuse" and _valid_text(approval.reuse_id):
         return approval.reuse_id
     if approval.decision != "create" or approval.reuse_id is not None:
         raise DefinitionError("UNAUTHORIZED")
+
+    if claim_first is not None:
+        try:
+            return _bind_once(approval, read_approval, lookup, submit, claim_first)
+        except TimeoutError:
+            return None
+        except DefinitionError as error:
+            if error.code != "STORAGE_ERROR":
+                raise
+            return None
 
     try:
         existing = lookup(*key)
