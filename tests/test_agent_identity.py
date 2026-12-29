@@ -1,15 +1,18 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Barrier
+from unittest.mock import Mock
 from uuid import UUID
 
 import psycopg
 import pytest
 import test_postgresql_contract as contract
+from test_expert_creation import DECISION, P1
 from test_postgresql_contract import bundle
 
 from ai_compose_kit.agent_identity import ApprovedRequest, bind, lookup
 from ai_compose_kit.errors import DefinitionError
+from ai_compose_kit.expert_creation import Lookup, create_expert
 from ai_compose_kit.migrate import expected_history, open_connection
 
 disposable_env = contract.disposable_env
@@ -321,3 +324,38 @@ def test_postgres_concurrent_and_lost_ack(pg_store_db, monkeypatch):
         ).fetchall()
     assert len(rows) == 2
     assert set(rows) == {(first.instance_id,), (recovered.instance_id,)}
+
+
+def test_postgres_creation_recovers_lost_receipt_by_lookup(pg_store_db):
+    _, runtime, _, _, store, _, _ = pg_store_db
+    store.import_bundle(bundle("ack-analyst", 2))
+    request = ApprovedRequest("A", "P1", "1", "ack-analyst", 2, "L1")
+    claim = Mock(side_effect=[True])
+    receipts = []
+
+    def read(app, ref):
+        assert (app, ref) == ("A", "P1")
+        binding = lookup(runtime, request)
+        receipts.append(binding)
+        return Lookup.ABSENT if binding is None else binding
+
+    def lose_receipt(value):
+        assert value == request
+        bind(runtime, value)
+        raise TimeoutError
+
+    submit = Mock(side_effect=lose_receipt)
+
+    def run():
+        return create_expert(
+            "A", P1, read_approval=lambda *_: DECISION, lookup=read, claim_first=claim, submit=submit
+        )
+
+    assert run() is None
+    assert receipts[0] is None
+    committed = receipts[1]
+    assert committed is not None
+    assert run() == str(committed.instance_id)
+    assert receipts == [None, committed, committed]
+    claim.assert_called_once_with("A", "P1")
+    submit.assert_called_once_with(request)
