@@ -11,8 +11,9 @@ import shlex
 import socket
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
+from itertools import islice
 from typing import Protocol
 from urllib.parse import urlsplit
 
@@ -262,38 +263,67 @@ class _Attempt:
             timer.join()
         return self.parse(raw)
 
-    def redact(self, value: str) -> str:
+    def _matches(self, value: str) -> Iterator[tuple[int, int]]:
         # Search only the original text. Equal offsets favor the longest protected value.
         matches = [(value.find(secret), secret) for secret in self.protected]
-        parts = []
         cursor = 0
         while True:
             next_match = min(
                 (item for item in matches if item[0] >= 0), key=lambda item: item[0], default=None
             )
             if next_match is None:
-                return "".join(parts) + value[cursor:]
+                return
             start, secret = next_match
-            parts.extend((value[cursor:start], "[redacted]"))
             cursor = start + len(secret)
+            yield start, cursor
             matches = [
                 (value.find(secret, cursor) if 0 <= pos < cursor else pos, secret) for pos, secret in matches
             ]
 
-    def detail(self, raw: bytes, reason: str, *, interrupted: bool) -> str:
-        def clean_string(token: str) -> str:
-            try:
-                value = json.loads(token)
-            except ValueError:
-                return '"[redacted]"'
-            cleaned = self.redact(value)
-            return token if cleaned == value else json.dumps(cleaned)
+    def redact(self, value: str) -> str:
+        return self._render(value, self._matches(value))
 
+    @staticmethod
+    def _render(value: str, spans: Iterator[tuple[int, int]]) -> str:
+        parts = []
+        cursor = 0
+        for start, end in spans:
+            if start >= cursor:
+                parts.extend((value[cursor:start], "[redacted]"))
+            cursor = max(cursor, end)
+        return "".join(parts) + value[cursor:]
+
+    def _escaped_spans(self, source: str, offset: int) -> Iterator[tuple[int, int]]:
+        try:
+            decoded = json.loads('"' + source + '"')
+        except ValueError:
+            yield offset, offset + len(source)
+            return
+
+        # Map decoded matches back to the original spelling without rewriting safe text.
+        matches = list(islice(self._matches(decoded), 300))
+        if not matches:
+            return
+        units = re.finditer(
+            r"\\u[dD][89aAbB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2}|"
+            r"\\u[0-9a-fA-F]{4}|\\.|[^\\]",
+            source,
+        )
+        index = 0
+        for start, end in matches:
+            first = next(islice(units, start - index, None))
+            last = next(islice(units, end - start - 2, None)) if end > start + 1 else first
+            yield offset + first.start(), offset + last.end()
+            index = end
+
+    def detail(self, raw: bytes, reason: str, *, interrupted: bool) -> str:
         excerpt = raw.decode("utf-8", errors="replace")
-        if interrupted and not excerpt.endswith(tuple(self.protected)):
-            # Inspect the actual break before applying the diagnostic length limit.
+        if interrupted:
+            # A shorter complete match must not hide a longer truncated value.
             cut = len(excerpt)
             for secret in self.protected:
+                if excerpt.endswith(secret):
+                    continue
                 start = max(0, len(excerpt) - len(secret) + 1)
                 while (start := excerpt.find(secret[0], start, cut)) != -1:
                     if secret.startswith(excerpt[start:]):
@@ -302,22 +332,20 @@ class _Attempt:
                     start += 1
             excerpt = excerpt[:cut]
 
-        # Preserve safe JSON spelling and clean bare values between strings separately.
+        # Every match emits a marker, so later matches cannot affect the first 300 characters.
+        spans = list(islice(self._matches(excerpt), 300))
         if excerpt.lstrip().startswith(("{", "[", '"')):
-            strings = r'"(?:[^"\\]++|\\.)*+(?:"|\\?\Z)'
-            parts = []
-            cursor = 0
+            strings = r'"(?:[^"\\]++|\\.)*+("|\\?\Z)'
             for match in re.finditer(strings, excerpt, flags=re.DOTALL):
-                parts.append(self.redact(excerpt[cursor : match.start()]))
-                parts.append(clean_string(match.group()))
-                cursor = match.end()
-            parts.append(self.redact(excerpt[cursor:]))
-            excerpt = "".join(parts)
+                token = match.group()
+                if match.group(1) != '"':
+                    spans.append(match.span())
+                elif "\\" in token:
+                    spans.extend(self._escaped_spans(token[1:-1], match.start() + 1))
         elif "\\" in excerpt:
-            excerpt = clean_string('"' + excerpt + '"')[1:-1]
-        else:
-            excerpt = self.redact(excerpt)
-        excerpt = excerpt[:300]
+            spans.extend(self._escaped_spans(excerpt, 0))
+
+        excerpt = self._render(excerpt, iter(sorted(spans)))[:300]
         return f"HTTP {self.status} {reason}: {excerpt}"
 
     def parse(self, raw: bytes, *, interrupted: bool = False) -> tuple[str, dict]:
