@@ -428,3 +428,69 @@ def test_whole_answer():
     after["version"] = "r2"
     change(after, "total_tokens", 850)
     assert compare_runs(before, after, plan=plan)["decision"] == "accept"
+
+
+@pytest.mark.parametrize(
+    "side,field,value,extra,valid",
+    [
+        ("b", "tokens", 851, None, False),
+        ("b", "tokens", 800, 51, False),
+        ("b", "elapsed_ms", 3001, None, False),
+        ("a", "elapsed_ms", 3001, None, False),
+        ("a", "tokens", 1001, None, False),
+        ("b", "tokens", None, 851, False),
+        ("b", "tokens", 850, None, True),
+        ("b", "tokens", 800, 50, True),
+        ("b", "elapsed_ms", 3000, None, True),
+        ("b", "tokens", None, 50, True),
+        ("b", "elapsed_ms", None, 50, True),
+        ("b", "tokens", 800, 0, True),
+    ],
+)
+def test_call_bounds(side, field, value, extra, valid):
+    runs = {"a": scored("a"), "b": scored("b")}
+    change(runs["b"], "total_tokens", 850)
+    for run in runs.values():
+        calls = run["calls"]["c1"]
+        calls[0]["elapsed_ms"] = 2500
+        if extra is not None:
+            calls.insert(0, {"step": "retry", "model": "H", "effort": "high", "tokens": extra})
+    call = runs[side]["calls"]["c1"][-1]
+    if value is None:
+        del call[field]
+    else:
+        call[field] = value
+    original = repr(runs)
+    if valid:
+        report = compare_runs(runs["a"], runs["b"], plan=PLAN)
+        assert report["decision"] == "accept"
+        for label, key in (("baseline", "a"), ("candidate", "b")):
+            assert report[label]["calls"] == runs[key]["calls"]
+    else:
+        with pytest.raises(DefinitionError) as error:
+            compare_runs(runs["a"], runs["b"], plan=PLAN)
+        assert error.value.code == "INVALID_INPUT"
+    assert repr(runs) == original
+
+
+@pytest.mark.parametrize("extra,valid", [(50, True), (51, False)])
+def test_parallel_call_bounds(extra, valid):
+    before, after = scored("a"), scored("b")
+    change(after, "total_tokens", 850)
+    for run in (before, after):
+        calls = run["calls"]["c1"]
+        calls[0]["elapsed_ms"] = 2500
+        calls.insert(
+            0, {"step": "parallel", "model": "H", "effort": "high", "tokens": extra, "elapsed_ms": 2000}
+        )
+        run["calls"]["c2"][0].update(tokens=1000, elapsed_ms=3000)
+    original = repr((before, after))
+    if valid:
+        report = compare_runs(before, after, plan=PLAN)
+        assert report["decision"] == "accept"
+        assert report["candidate"]["calls"] == after["calls"]
+    else:
+        with pytest.raises(DefinitionError) as error:
+            compare_runs(before, after, plan=PLAN)
+        assert error.value.code == "INVALID_INPUT"
+    assert repr((before, after)) == original

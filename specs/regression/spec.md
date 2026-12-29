@@ -26,9 +26,15 @@ metrics have zero tolerance. The evaluator supplies the following measurements.
   provenance and correctness. The workflow check covers required work and
   verifies that savings did not come from shifting work elsewhere.
 - calls maps each case to ordered actual step, model and effort records.
-  Optional local tokens and elapsed_ms are for inspection only. Calls must
-  align by position and step. Changed settings need an explicit low-to-high
-  ordering in the plan. Unmatched calls stop comparison.
+  Each record describes one actual call. Optional local tokens and elapsed_ms
+  never earn credit. For each case in each run, the sum of known per-call
+  tokens, including retries and parallel calls, must fit total_tokens.
+  Each known call duration must fit the request-to-answer wall time.
+  Durations may overlap, so they are never summed. Missing local values
+  stay missing. These bounds use no comparison tolerance. Violations raise
+  INVALID_INPUT before scoring. Calls must align by position and step. Changed settings
+  need an explicit low-to-high ordering in the plan. Unmatched calls stop
+  comparison.
 
 The report retains both setups, checks, calls and case-level changes. Numeric
 deltas are candidate minus baseline. An accept recommendation requires a

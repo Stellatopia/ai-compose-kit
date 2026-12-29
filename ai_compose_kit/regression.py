@@ -313,7 +313,8 @@ def compare_runs(baseline: Mapping, candidate: Mapping, *, plan: Plan) -> dict[s
             raise _invalid("invalid run")
         envelope = validate_run({k: run.get(k) for k in RUN_FIELDS})
         _evidence(run, plan)
-        if {_record_key(r) for r in envelope["records"]} != expected:
+        indexed = {_record_key(r): r for r in envelope["records"]}
+        if indexed.keys() != expected:
             raise _invalid("incomplete or unexpected records")
         for record in envelope["records"]:
             if record.get("status") in ("ERROR", "NOT_RUN"):
@@ -323,6 +324,14 @@ def compare_runs(baseline: Mapping, candidate: Mapping, *, plan: Plan) -> dict[s
                     raise _invalid("expected count")
                 if record["value"] < 0:
                     raise _invalid("negative measurement")
+        for case, calls in run["calls"].items():
+            total = indexed[case, "total_tokens"]["value"]
+            known = sum(Decimal(str(call["tokens"])) for call in calls if "tokens" in call)
+            if known > total:
+                raise _invalid("known call tokens exceed workflow total")
+            elapsed = indexed[case, "elapsed_ms"]["value"]
+            if any(call["elapsed_ms"] > elapsed for call in calls if "elapsed_ms" in call):
+                raise _invalid("call duration exceeds workflow elapsed time")
         records.append(envelope)
     if all(baseline[key] == candidate[key] for key in ("version", "configuration")):
         raise _invalid("identical schemes")
