@@ -2,7 +2,7 @@ name: CI
 
 on:
   pull_request:
-    branches: [main, feature/k3-agent-call]
+    branches: [main, feature/k3-agent-call, feature/opencode-web-evidence]
   push:
     branches: [main]
 
@@ -33,6 +33,18 @@ jobs:
         env:
           PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
         run: uv run pytest -q -rs tests/test_definition_contract.py tests/test_model_call.py tests/test_run_command.py tests/test_model_attempt.py
+
+      - name: Verify OpenCode web events
+        if: github.base_ref == 'feature/opencode-web-evidence' && (success() || failure())
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+        run: |
+          if [[ -e experiments/opencode_web_event.py || -e tests/test_opencode_web_event.py ]]; then
+            test -f experiments/opencode_web_event.py
+            uv run --frozen pytest -q -rs tests/test_opencode_web_event.py
+          else
+            echo "Web event module and tests are not yet present on this baseline."
+          fi
 
   verify-postgres:
     name: verify-postgres
